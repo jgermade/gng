@@ -135,3 +135,23 @@ fn every_level_has_a_place_to_stand() {
         );
     }
 }
+
+/// The kinds of every enemy are private; what they do is seen through events and the outcome.
+#[test]
+fn passing_enemies_cannot_be_ignored() {
+    let Some(mut game) = game() else { return };
+    let mut seen = Vec::new();
+    for t in 0..2400 {
+        game.protect(9);
+        let jump = if t % 60 < 4 { Input::JUMP } else { 0 };
+        game.step(Input(Input::RIGHT | jump));
+        seen.extend_from_slice(game.events());
+    }
+    let count = |e| seen.iter().filter(|s| **s == e).count();
+    assert!(
+        count(Event::ReaperRise) >= 5,
+        "{}",
+        count(Event::ReaperRise)
+    );
+    assert!(!seen.contains(&Event::Hurt));
+}

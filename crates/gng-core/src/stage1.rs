@@ -18,22 +18,31 @@ pub const CHECKPOINTS: [(i32, i32); 3] = [START, (2920, 90), (4850, 90)];
 /// Seconds on the clock when starting from each checkpoint. Reaching one also refills it.
 pub const TIME_LIMITS: [u32; 3] = [150, 180, 180];
 
-/// Reapers rise from the ground while Arthur is in this range.
+const REAPER: Kind = Kind::Reaper { stone: false };
+const STONE_REAPER: Kind = Kind::Reaper { stone: true };
+
+/// Besides the placed ones, reapers rise around Arthur while he is in this range.
 pub const REAPERS: std::ops::Range<i32> = 0..2350;
 /// Whirling ninjas fly in from the right while Arthur is in this range.
 pub const NINJAS: std::ops::Range<i32> = 3000..3560;
+
+/// The camera stays at the bottom until Arthur gets here.
+pub const HILLS: i32 = 2880;
 
 pub const BOSS_X: i32 = 5234;
 pub const BOSS_TRIGGER: i32 = 5080;
 
 #[rustfmt::skip]
-pub const PLACEMENTS: [Placement; 44] = [
+pub const PLACEMENTS: [Placement; 53] = [
     at(Kind::Grave, 360, 61), at(Kind::Grave, 584, 58),
     at(Kind::Grave, 1160, 69), at(Kind::Grave, 1640, 67),
     at(Kind::Vulture, 912, 160), at(Kind::Vulture, 1136, 176), at(Kind::Vulture, 1296, 160),
     at(Kind::Vulture, 2256, 176), at(Kind::Vulture, 2272, 220), at(Kind::Vulture, 2304, 160),
     at(Kind::Vulture, 2328, 220), at(Kind::Vulture, 2344, 172), at(Kind::Vulture, 2416, 156),
     at(Kind::Vulture, 2428, 202), at(Kind::Vulture, 2464, 144),
+    at(REAPER, 85, 60), at(REAPER, 562, 58), at(REAPER, 760, 93), at(REAPER, 1024, 52),
+    at(REAPER, 1120, 63), at(STONE_REAPER, 944, 158), at(STONE_REAPER, 1488, 154),
+    at(STONE_REAPER, 1600, 167), at(Kind::Fire, 3972, 294),
     at(Kind::Fire, 1675, 185), at(Kind::Fire, 3811, 223), at(Kind::Fire, 3870, 129),
     at(Kind::Fire, 3963, 210), at(Kind::Fire, 4208, 166), at(Kind::Fire, 4317, 254),
     at(Kind::Fire, 4440, 250),

@@ -53,6 +53,14 @@ pub struct AnimFrame {
 
 const SHAPES: u32 = 0xEF30;
 
+const CONTACT_BOXES: u32 = 0x1_4BA2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactBoxes {
+    pub weapon: Bounds,
+    pub arthur: Bounds,
+}
+
 impl Rom {
     pub fn anim_frame(&self, at: u32) -> AnimFrame {
         let bounds = |a: u32| Bounds {
@@ -73,6 +81,22 @@ impl Rom {
     }
 
     /// Frame `index` of the composite sprite table at `table`.
+    /// Boxes used when things touch: against Arthur's weapons and against Arthur.
+    /// X points forward for something facing left.
+    pub fn contact_boxes(&self, index: u32) -> ContactBoxes {
+        let at = CONTACT_BOXES + 8 * index;
+        let bounds = |a: u32| Bounds {
+            y: i32::from(self.i8(a)),
+            x: i32::from(self.i8(a + 1)),
+            hh: i32::from(self.u8(a + 2)),
+            hw: i32::from(self.u8(a + 3)),
+        };
+        ContactBoxes {
+            weapon: bounds(at),
+            arthur: bounds(at + 4),
+        }
+    }
+
     pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {
         let signed = |base: u32, at: u32| base.wrapping_add_signed(i32::from(self.i16(at)));
         let head = signed(table, table + u32::from(index) * 2);

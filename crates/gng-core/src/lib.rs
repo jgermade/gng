@@ -7,6 +7,7 @@
 
 mod actors;
 mod boss;
+mod camera;
 mod game;
 mod input;
 mod physics;

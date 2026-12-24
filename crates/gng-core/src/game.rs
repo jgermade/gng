@@ -1,8 +1,9 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{Actor, Item, Kind, Shot, World},
+    actors::{Actor, Flight, Item, Kind, Path, Shot, World},
     boss::Boss,
+    camera::Height,
     input::Input,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Weapon},
@@ -82,6 +83,7 @@ pub struct Game {
     rng: Rng,
     player: Player,
     camera: (i32, i32),
+    height: Height,
     size: (i32, i32),
     actors: Vec<(Actor, Option<usize>)>,
     shots: Vec<Shot>,
@@ -116,6 +118,7 @@ impl Game {
             previous: Input(0xFF),
             rng: Rng::new(0x6E47),
             camera: (0, 0),
+            height: Height::default(),
             size,
             actors: Vec::new(),
             shots: Vec::new(),
@@ -224,14 +227,36 @@ impl Game {
         self.boss = stage.then(Boss::new);
         self.clock = stage1::TIME_LIMITS[self.checkpoint] * FRAMES_PER_SECOND;
         self.spawn_timer = 60;
-        self.follow_player();
+        self.center_camera();
+    }
+
+    /// Highest position of the camera: the first stage does not scroll up before its hills.
+    fn camera_top(&self) -> i32 {
+        let flat = self.level_index == 0 && self.player.body.px().0 < stage1::HILLS;
+        if flat {
+            0
+        } else {
+            (self.size.1 - 256).max(0)
+        }
+    }
+
+    /// Places the camera on Arthur at once.
+    fn center_camera(&mut self) {
+        let (x, y) = self.player.body.px();
+        self.height = Height::at((y - 128).clamp(0, self.camera_top()));
+        self.camera = (
+            (x - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W),
+            self.height.px(),
+        );
     }
 
     fn follow_player(&mut self) {
         let (x, y) = self.player.body.px();
+        let top = self.camera_top();
+        self.height.follow(y - 128, top, self.player.grounded());
         self.camera = (
             (x - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W),
-            (y - 128).clamp(0, (self.size.1 - 256).max(0)),
+            self.height.px(),
         );
     }
 
@@ -389,40 +414,39 @@ impl Game {
         let cx = self.camera.0;
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         if stage1::REAPERS.contains(&x) {
-            self.spawn_timer = 50 + self.rng.below(60);
-            if count(|k| *k == Kind::Reaper) < 4 {
-                let distance = 90 + self.rng.below(90) as i32;
-                let rx = if self.rng.below(3) == 0 {
-                    x - distance
-                } else {
-                    x + distance
-                };
+            self.spawn_timer = 250 + self.rng.below(230);
+            if count(|k| matches!(k, Kind::Reaper { .. })) < 3 {
+                let rx = x + [96, 144, 216, -96][self.rng.below(4) as usize];
                 let terrain = Terrain {
                     level: &self.level,
                     blocks: &[],
                 };
                 if let Some(ground) = terrain.surface(rx, y, 80, 60) {
                     if rx > 16 {
-                        self.actors
-                            .push((Actor::new(Kind::Reaper, rx, ground + 18), None));
+                        let kind = Kind::Reaper { stone: false };
+                        self.actors.push((Actor::new(kind, rx, ground + 18), None));
                     }
                 }
             }
         } else if stage1::NINJAS.contains(&x) {
-            self.spawn_timer = 90 + self.rng.below(40);
-            if count(|k| matches!(k, Kind::Ninja { .. })) < 3 {
-                let weaving = x > 3200;
-                let height = self.rng.below(3) as i32 * 28;
-                let ny = if weaving {
-                    y + 40 + height
-                } else {
-                    y - 6 + height / 2
-                };
-                self.actors.push((
-                    Actor::new(Kind::Ninja { weaving }, cx + SCREEN_W + 24, ny),
-                    None,
-                ));
-            }
+            self.spawn_timer = 120;
+            let (y, path) = match self.rng.below(4) {
+                0 => (66 + 38 * self.rng.below(2) as i32, Path::Straight),
+                1 => (127, Path::Dive([120, 64][self.rng.below(2) as usize])),
+                2 => (167, Path::Dive([120, 96, 64][self.rng.below(3) as usize])),
+                _ => (
+                    127 + 40 * self.rng.below(2) as i32,
+                    Path::Bounce(55 + self.rng.below(30) as i32),
+                ),
+            };
+            let flight = Flight {
+                path,
+                spin: [0, 4, 12][self.rng.below(3) as usize],
+                // Half of them never stop spinning.
+                open_at: [73, 91, 109, 139].get(self.rng.below(8) as usize).copied(),
+            };
+            self.actors
+                .push((Actor::new(Kind::Ninja(flight), cx + SCREEN_W, y), None));
         }
     }
 
@@ -472,7 +496,7 @@ impl Game {
             let struck = self.boss.as_mut().and_then(|b| b.struck(at, bounds));
             let hit = self.actors.iter_mut().find(|(a, _)| {
                 !a.remove
-                    && a.target()
+                    && a.target(&self.rom)
                         .is_some_and(|t| overlap(a.body.px(), t, at, bounds))
             });
             if let Some(damaged) = struck {
@@ -548,11 +572,14 @@ impl Game {
         if !self.player.vulnerable() {
             return;
         }
-        let touched = self
-            .actors
-            .iter()
-            .any(|(a, _)| a.harm().is_some_and(|h| overlap(a.body.px(), h, at, hurt)))
-            || self.boss.as_ref().is_some_and(|b| b.harms(at, hurt));
+        let attacker = self.actors.iter_mut().find(|(a, _)| {
+            a.harm(&self.rom)
+                .is_some_and(|h| overlap(a.body.px(), h, at, hurt))
+        });
+        let touched = attacker.is_some() || self.boss.as_ref().is_some_and(|b| b.harms(at, hurt));
+        if let Some((attacker, _)) = attacker {
+            attacker.connected();
+        }
         if touched {
             let armored = self.player.armor != Armor::None;
             self.player.hit(&self.rom);
@@ -654,6 +681,6 @@ impl Game {
         self.player = Player::new(x, y, self.player.armor, self.player.weapon);
         self.actors.clear();
         self.slots.fill(Slot::Armed);
-        self.follow_player();
+        self.center_camera();
     }
 }

@@ -467,3 +467,11 @@ fn points_give_extra_lives() {
     let points = [29_900, 30_000, 59_900, 60_000, 129_900, 130_000, 200_000];
     assert_eq!(points.map(&mut after), [0, 1, 1, 2, 2, 3, 4]);
 }
+
+#[test]
+fn quitting_goes_back_to_the_title() {
+    let Some(mut g) = game() else { return };
+    g.quit();
+    assert_eq!(g.phase(), Phase::Title);
+    assert_eq!(g.level_index(), 0);
+}

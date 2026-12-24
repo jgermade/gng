@@ -326,6 +326,14 @@ impl Game {
         order.next()
     }
 
+    /// Leaves the current game, whose score counts, and goes back to the title.
+    pub fn quit(&mut self) {
+        self.best = self.best.max(self.score);
+        self.checkpoint = 0;
+        self.select_level(0);
+        self.enter(Phase::Title);
+    }
+
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.time = 0;
@@ -470,10 +478,7 @@ impl Game {
             Phase::Clear => self.leave(start),
             Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
-                    self.best = self.best.max(self.score);
-                    self.checkpoint = 0;
-                    self.select_level(0);
-                    self.enter(Phase::Title);
+                    self.quit();
                 }
             }
         }
@@ -543,10 +548,7 @@ impl Game {
                 }
             } else if self.door_wait > 60 && start || self.door_wait > 600 {
                 // The next stage does not exist yet.
-                self.best = self.best.max(self.score);
-                self.checkpoint = 0;
-                self.select_level(0);
-                self.enter(Phase::Title);
+                self.quit();
             }
             return;
         }

@@ -25,7 +25,7 @@ python3 -m http.server -d dist 8000
 ```
 
 Then open <http://localhost:8000> and choose the ZIP of the ROM set. The keys are shown on the
-page.
+page, and Escape opens a menu where they can be changed.
 
 ## Documentation
 

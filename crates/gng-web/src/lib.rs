@@ -67,6 +67,22 @@ pub extern "C" fn message_len() -> usize {
     with(|s| s.message.len())
 }
 
+/// Leaves the current game and shows the title.
+#[no_mangle]
+pub extern "C" fn restart() {
+    with(|s| {
+        if let Some(game) = &mut s.game {
+            game.quit();
+        }
+    });
+}
+
+/// 1 while the title waits for the start button, which then is not for the menu.
+#[no_mangle]
+pub extern "C" fn on_title() -> u32 {
+    with(|s| u32::from(s.game.as_ref().is_some_and(|g| g.phase() == Phase::Title)))
+}
+
 /// Sound numbers of the original game: below 32 are songs, from 32 on effects.
 const FIRST_EFFECT: u8 = 32;
 const SILENCE: u8 = 0xF0;

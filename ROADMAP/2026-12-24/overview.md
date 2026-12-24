@@ -23,6 +23,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 7a | Stage 2, with its boss | Done, waiting for the owner's review |
 | 7b | Stage 3, with its boss | Done, waiting for the owner's review |
 | 7c | Stages 4 and 5, with their bosses | Next |
+| 7d | Pause menu, with settings and keys | Done, waiting for the owner's review |
 | 8 | Story, ranking, demonstration, continue, second loop and ending (title, opening scene and map are done) | Pending |
 
 ### Gaps of stage 1 (milestone 5)
@@ -49,6 +50,7 @@ gantt
     Gold armor magic               :done, m6, 2026-12-24, 1d
     Stage 2                        :done, m7a, 2026-12-24, 1d
     Stage 3                        :done, m7b, 2026-12-24, 1d
+    Pause menu                     :done, m7d, 2026-12-24, 1d
     Stages 4 and 5                 :m7, after r1, 6d
     Screens, second loop, ending   :m8, after m7, 4d
 ```

@@ -1,6 +1,8 @@
 import { loadEngine, WIDTH, HEIGHT } from './engine.js';
 import { createAudio } from './audio.js';
 import { createInput } from './input.js';
+import { createMenu } from './menu.js';
+import { settings } from './settings.js';
 import { forget, recall, remember } from './store.js';
 
 const FRAME_MS = 1000 / 60;
@@ -10,16 +12,35 @@ const engine = loadEngine('gng.wasm');
 const input = createInput($('touch'));
 const context = $('screen').getContext('2d');
 const image = new ImageData(WIDTH, HEIGHT);
+/** The engine, once it has a ROM. */
+let game = null;
 let paused = false;
-let muted = false;
 // Stays null where audio is not available: the game works without it.
 let audio = null;
 
-function run(game) {
+const menu = createMenu({
+  started: () => game !== null,
+  onTitle: () => game.onTitle(),
+  pause(on) {
+    paused = on;
+    input.release();
+    audio?.pause(on);
+  },
+  restart() {
+    game.restart();
+    audio?.silence();
+  },
+  setVolume(percent) { audio?.setVolume(percent); },
+  chooseRom() { $('rom').click(); },
+  async forgetRom() { await forget(); location.reload(); },
+});
+
+function run() {
   let last = performance.now();
   let pending = 0;
   const tick = (now) => {
     requestAnimationFrame(tick);
+    menu.watch(now);
     // After a long stall (hidden tab) continue from here instead of catching up.
     pending = Math.min(pending + now - last, 4 * FRAME_MS);
     last = now;
@@ -41,52 +62,45 @@ function run(game) {
 }
 
 async function start(bytes) {
-  const game = await engine;
-  game.load(bytes);
-  audio = await createAudio(game.module, bytes).catch(() => null);
+  const loaded = await engine;
+  loaded.load(bytes);
+  if (game) {
+    // Every set that is accepted has the same sound.
+    audio?.silence();
+    menu.close();
+    return;
+  }
+  audio = await createAudio(loaded.module, bytes).catch(() => null);
+  audio?.setVolume(settings.volume);
+  game = loaded;
   $('loader').hidden = true;
   $('game').hidden = false;
   $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
   $('screen').focus();
-  run(game);
+  run();
 }
 
 async function pick(file) {
   if (!file) return;
-  $('status').textContent = 'Reading the ROM…';
+  const say = game ? menu.say : (text) => { $('status').textContent = text; };
+  say('Reading the ROM…');
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await start(bytes);
     remember(bytes);
   } catch (error) {
-    $('status').textContent = error.message;
+    say(error.message);
   }
 }
 
-function setPaused(value) {
-  paused = value;
-  audio?.pause(paused);
-  $('pause').textContent = paused ? 'Resume' : 'Pause';
-}
-
-$('rom').addEventListener('change', (e) => pick(e.target.files[0]));
+$('rom').addEventListener('change', (e) => { pick(e.target.files[0]); e.target.value = ''; });
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', () => document.body.classList.remove('dragging'));
 addEventListener('drop', (e) => {
   e.preventDefault();
   document.body.classList.remove('dragging');
-  if (!$('loader').hidden) pick(e.dataTransfer.files[0]);
+  if (!game) pick(e.dataTransfer.files[0]);
 });
-$('pause').addEventListener('click', () => { setPaused(!paused); $('screen').focus(); });
-$('mute').addEventListener('click', () => {
-  muted = !muted;
-  audio?.mute(muted);
-  $('mute').textContent = muted ? 'Unmute' : 'Mute';
-  $('screen').focus();
-});
-addEventListener('keydown', (e) => { if (e.code === 'KeyP' && !e.repeat) setPaused(!paused); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
-$('forget').addEventListener('click', async () => { await forget(); location.reload(); });
 
 const saved = await recall();
 if (saved) {

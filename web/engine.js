@@ -26,6 +26,10 @@ export async function loadEngine(url) {
       const count = wasm.step(buttons);
       return count ? [...bytes(wasm.sounds_ptr(), count)] : [];
     },
+    /** Leaves the game and shows the title. */
+    restart() { wasm.restart(); },
+    /** Whether the title is shown, which waits for the start button. */
+    onTitle() { return wasm.on_title() === 1; },
     /** Draws the current frame into an ImageData. */
     draw(image) {
       image.data.set(bytes(wasm.draw(), WIDTH * HEIGHT * 4));

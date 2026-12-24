@@ -1,27 +1,30 @@
 // Collects keyboard, gamepad and touch input into one bit mask (see gng_core::Input).
 
+import { settings } from './settings.js';
+
 const BUTTONS = { right: 1, left: 2, down: 4, up: 8, fire: 16, jump: 32, start: 64 };
 
-const KEYS = {
-  ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up',
-  KeyX: 'fire', ControlLeft: 'fire', ControlRight: 'fire',
-  KeyZ: 'jump', Space: 'jump', Enter: 'start',
-};
+/** The button of the game that a key presses, if any. */
+const buttonOf = (code) => Object.keys(settings.keys).find((name) => settings.keys[name].includes(code));
 
 export function createInput(touchPanel) {
-  const keys = new Set();
+  const keys = new Map();
   const touches = new Map();
   // A quick tap between two frames must still count as a press.
   let tapped = 0;
+  // What a gamepad held when the menu closed, until it is released.
+  let stale = 0;
 
   addEventListener('keydown', (e) => {
-    const name = KEYS[e.code];
+    const name = buttonOf(e.code);
     if (!name || e.target.closest?.('button, input') || e.metaKey || e.altKey) return;
     e.preventDefault();
-    keys.add(name);
-    if (!e.repeat) tapped |= BUTTONS[name];
+    // One held since before the menu closed does nothing until it is pressed again.
+    if (e.repeat) return;
+    keys.set(e.code, name);
+    tapped |= BUTTONS[name];
   });
-  addEventListener('keyup', (e) => keys.delete(KEYS[e.code]));
+  addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); touches.clear(); });
 
   const track = (e) => {
@@ -65,10 +68,20 @@ export function createInput(touchPanel) {
   return {
     /** Buttons for the next frame. */
     read() {
-      let mask = tapped | gamepad();
+      const pad = gamepad();
+      stale &= pad;
+      let mask = tapped | (pad & ~stale);
       tapped = 0;
-      for (const name of [...keys, ...touches.values()]) mask |= BUTTONS[name] ?? 0;
+      for (const name of [...keys.values(), ...touches.values()]) mask |= BUTTONS[name] ?? 0;
       return mask;
+    },
+    /** Forgets what is held, when the game goes on after a pause. */
+    release() {
+      keys.clear();
+      touches.clear();
+      paint();
+      tapped = 0;
+      stale = gamepad();
     },
   };
 }

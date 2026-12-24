@@ -1,5 +1,8 @@
 // Creates the audio thread (see sound.js) and sends it the sounds of the game.
 
+// The number that stops the song (see gng-web).
+const SILENCE = 0xF0;
+
 export async function createAudio(module, zip) {
   const context = new AudioContext();
   await context.audioWorklet.addModule('sound.js');
@@ -18,7 +21,9 @@ export async function createAudio(module, zip) {
 
   return {
     play(sounds) { if (sounds.length) node.port.postMessage(sounds); },
-    mute(on) { volume.gain.value = on ? 0 : 1; },
+    /** From 0 to 100. */
+    setVolume(percent) { volume.gain.value = percent / 100; },
+    silence() { node.port.postMessage([SILENCE]); },
     pause(on) {
       suspended = on;
       if (on) context.suspend(); else context.resume();

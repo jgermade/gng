@@ -81,21 +81,86 @@ const server = http.createServer((req, res) => {
     await page.keyboard.up('ArrowRight');
     const peak = await loudness();
     assert(peak > 0.05 && peak < 1, `the music plays (peak ${peak})`);
-    await page.click('#mute');
-    await page.waitForTimeout(900);
-    assert.strictEqual(await loudness(), 0, 'mute silences it');
-    await page.click('#mute');
     assert.notStrictEqual((await screen()).sum, before.sum, 'Arthur moves');
 
-    await page.click('#pause');
-    await page.waitForTimeout(100);
-    const paused = await screen();
+    // The pause menu, with the keyboard.
+    const menuShown = () => page.isVisible('#menu');
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
+    await press('Escape');
+    assert(await menuShown(), 'Escape opens the menu');
     await page.waitForTimeout(300);
-    assert.deepStrictEqual(await screen(), paused, 'pause stops the game');
+    const paused = await screen();
+    await shot('menu');
+    await page.waitForTimeout(300);
+    assert.deepStrictEqual(await screen(), paused, 'the menu stops the game');
+    await press('ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
+    assert.strictEqual(await focused(), 'shape', 'the page of the picture opens');
+    const ratio = () => page.evaluate(() => {
+      const box = document.getElementById('screen').getBoundingClientRect();
+      return box.width / box.height;
+    });
+    assert(Math.abs(await ratio() - 4 / 3) < 0.01);
+    await press('ArrowRight');
+    assert(Math.abs(await ratio() - 384 / 224) < 0.01, 'the pixels are square');
+    await press('KeyC');
+    await page.waitForTimeout(300);
+    await shot('menu-bar');
+    await press('ArrowLeft', 'Escape', 'ArrowUp');
+    assert.strictEqual(await focused(), 'volume');
+    // It stops at the end instead of going around.
+    for (let i = 0; i < 12; i++) await press('ArrowLeft');
+    assert.strictEqual(await page.inputValue('#volume'), '0');
+    await shot('menu-picture');
+    await press('Escape');
+    assert(await menuShown(), 'Escape goes back to the first page');
+    await press('Escape');
+    assert(!await menuShown(), 'and then to the game');
+    await page.waitForTimeout(900);
+    assert.strictEqual(await loudness(), 0, 'without volume there is no sound');
+    assert.notStrictEqual((await screen()).sum, paused.sum, 'the game goes on');
 
+    // Another key to jump. The one that it takes from another action is exchanged.
+    await press('KeyP');
+    assert(await menuShown(), 'P opens it too');
+    await page.click('[data-page="controls-page"]');
+    await page.click('[data-key="jump 0"]');
+    await press('KeyX');
+    assert.deepStrictEqual(
+      await page.evaluate(() => ['jump 0', 'fire 0'].map((k) => document.querySelector(`[data-key="${k}"]`).textContent)),
+      ['X', 'Z'],
+    );
+    await shot('menu-controls');
+    await page.click('[data-key="up 0"]');
+    await press('Escape');
+    assert(await menuShown(), 'Escape only cancels the change');
     await page.reload();
     await page.waitForSelector('#game:not([hidden])', { timeout: 5000 });
-    await page.click('#forget');
+    await press('Escape');
+    await page.click('[data-page="controls-page"]');
+    assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'X', 'the keys are remembered');
+    await page.click('#reset-keys');
+    assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'Z');
+    await press('Escape', 'Escape');
+
+    // Start again leaves the game for the title, which then does not change by itself.
+    await page.waitForTimeout(200);
+    await press('Enter');
+    await page.waitForTimeout(800);
+    await press('Escape', 'ArrowDown', 'Enter');
+    assert(!await menuShown());
+    await page.waitForTimeout(300);
+    await press('Escape');
+    await shot('menu-title');
+    await page.click('[data-page="rom-page"]');
+    await page.setInputFiles('#rom', { name: 'bad.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') });
+    await page.waitForFunction(() => !/^(|Reading.*)$/.test(document.getElementById('note').textContent));
+    assert(await menuShown(), 'a bad file keeps the game');
+    await page.setInputFiles('#rom', process.env.GNG_ROM);
+    await page.waitForSelector('#menu', { state: 'hidden' });
+    await press('Escape');
+    await page.click('[data-page="rom-page"]');
+    await page.click('#forget-rom');
     await page.waitForSelector('#loader:not([hidden])');
   } else {
     console.log('GNG_ROM is not set: the game itself was not tested');

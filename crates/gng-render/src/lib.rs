@@ -270,11 +270,12 @@ impl Frame {
             |c, r| rom.tile32_row(c, r),
         );
         let opened = game.door_open();
+        let gate = Gate::of_level(game.level_index());
         let front = |x, y| {
             let water = first_level && y == WATER_Y && x >= WATER_X;
             if water {
                 water_tile(x, time)
-            } else if let Some(tile) = first_level.then(|| gate_tile(rom, x, y, opened)).flatten() {
+            } else if let Some(tile) = gate.and_then(|g| g.tile(rom, x, y, opened)) {
                 tile
             } else if second_level {
                 town::front_tile(rom, level.front_tile(x, y), x, y, time)
@@ -315,22 +316,54 @@ fn water_tile(x: i32, time: u32) -> Tile {
     Tile { code, attr: 0x18 }
 }
 
-/// The gate behind the first boss falls apart when Arthur takes the key.
-fn gate_tile(rom: &Rom, x: i32, y: i32, opened: Option<u32>) -> Option<Tile> {
-    const GATE: town::Patch = town::Patch {
+/// A gate behind a boss, made of large tiles.
+struct Gate {
+    patch: town::Patch,
+    /// Left column and top row, in tiles.
+    at: (i32, i32),
+    columns: i32,
+}
+
+const FIRST_GATE: Gate = Gate {
+    patch: town::Patch {
         first: 0x5_A356,
         step: 0xE4,
         rows: 8,
         bank: 0x2000,
-    };
-    /// Left column and top row, in tiles.
-    const AT: (i32, i32) = (328, 11);
-    const COLUMNS: i32 = 7;
-    const FRAMES: u32 = 6;
-    let time = opened?.checked_sub(2)?;
-    let (column, row) = (x.div_euclid(16) - AT.0, AT.1 - y.div_euclid(16));
-    ((0..COLUMNS).contains(&column) && (0..GATE.rows).contains(&row))
-        .then(|| GATE.tile(rom, (time / 8).min(FRAMES - 1), column, row))
+    },
+    at: (328, 11),
+    columns: 7,
+};
+const THIRD_GATE: Gate = Gate {
+    patch: town::Patch {
+        first: 0x5_A8BC,
+        step: 0x90,
+        rows: 7,
+        bank: 0x2000,
+    },
+    at: (281, 109),
+    columns: 5,
+};
+
+impl Gate {
+    fn of_level(index: usize) -> Option<&'static Self> {
+        match index {
+            0 => Some(&FIRST_GATE),
+            3 => Some(&THIRD_GATE),
+            _ => None,
+        }
+    }
+
+    /// The gate falls apart when Arthur takes the key.
+    fn tile(&self, rom: &Rom, x: i32, y: i32, opened: Option<u32>) -> Option<Tile> {
+        const FRAMES: u32 = 6;
+        let time = opened?.checked_sub(2)?;
+        let (column, row) = (x.div_euclid(16) - self.at.0, self.at.1 - y.div_euclid(16));
+        ((0..self.columns).contains(&column) && (0..self.patch.rows).contains(&row)).then(|| {
+            self.patch
+                .tile(rom, (time / 8).min(FRAMES - 1), column, row)
+        })
+    }
 }
 
 /// Lightning is painted in the clouds with dark colors that light up for five frames.

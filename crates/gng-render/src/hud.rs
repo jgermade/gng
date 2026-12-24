@@ -101,8 +101,8 @@ impl Frame {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
             Phase::Play if game.key_waits() => {
                 self.text(game, 19, 11, "TAKE A KEY", LABEL);
-                // The text of the first stage has one space less.
-                if game.level_index() == 0 {
+                // Only the text of the second stage has this space.
+                if game.level_index() != 1 {
                     self.text(game, 17, 12, "FOR COMING IN!", LABEL);
                 } else {
                     self.text(game, 16, 12, "FOR COMING IN !", LABEL);
@@ -112,7 +112,7 @@ impl Frame {
                 }
             }
             Phase::Clear => {
-                if game.level_index() == 0 {
+                if game.level_index() != 1 {
                     self.text(game, 18, 11, "CLEAR BONUS!", LABEL);
                 } else {
                     self.text(game, 17, 11, "CLEAR BONUS !", LABEL);
@@ -252,9 +252,9 @@ impl Frame {
         self.text(game, 18, 27, "} CAPCOM 1988", FACE);
         // Here the original has the credits.
         self.text(game, 1, 29, "NEW ENGINE", BOX);
-        let name = match game.level_index() {
-            n if game.is_exploration() => format!("EXPLORE MAP {n}"),
-            n => format!("SELECT STAGE {}", n + 1),
+        let name = match game.stage_number() {
+            None => format!("EXPLORE MAP {}", game.level_index()),
+            Some(n) => format!("SELECT STAGE {n}"),
         };
         self.text(game, 47 - name.len() as i32, 29, &name, BOX);
     }

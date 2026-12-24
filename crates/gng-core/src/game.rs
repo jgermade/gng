@@ -1,7 +1,7 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{second, Actor, Flight, Item, Kind, Path, World},
+    actors::{second, third, Actor, Flight, Item, Kind, Path, World},
     boss::Boss,
     camera::Height,
     input::Input,
@@ -13,9 +13,10 @@ use crate::{
     stage::{self, Stage},
     stage1,
     stage2::{self, Sand},
+    stage3::{self, Floor},
     tentacle::Tentacle,
     weapons::Shot,
-    Rng, Sprite, SCREEN_W,
+    Image, Rng, Sprite, SCREEN_W,
 };
 use gng_rom::{level::PLAYABLE_LEVELS, sprite::Bounds, Level, Rom};
 
@@ -95,6 +96,12 @@ pub enum Event {
     BossDie,
     LionLands,
     LionDies,
+    KnightCrawls,
+    GremlinDives,
+    TongueSlaps,
+    CloudRumbles,
+    CloudRushes,
+    CloudDies,
     Clear,
     GameOver,
 }
@@ -145,6 +152,9 @@ pub struct Game {
     mirror: Option<Mirror>,
     double: Option<Double>,
     blocks: Vec<Block>,
+    /// Solid boxes of the third stage, and its floor.
+    walls: Vec<Block>,
+    floor: Option<Floor>,
     slots: Vec<Slot>,
     boss: Option<Boss>,
     checkpoint: usize,
@@ -211,6 +221,8 @@ impl Game {
             mirror: None,
             double: None,
             blocks: Vec::new(),
+            walls: Vec::new(),
+            floor: None,
             slots: Vec::new(),
             boss: None,
             checkpoint: 0,
@@ -284,7 +296,7 @@ impl Game {
         }
     }
 
-    /// Only the first two levels have their enemies implemented; the others can be explored.
+    /// Only some levels have their enemies implemented; the others can be explored.
     pub fn is_exploration(&self) -> bool {
         self.stage().is_none()
     }
@@ -301,10 +313,17 @@ impl Game {
         self.reset_stage();
     }
 
+    /// Number of the stage for the player, if it is implemented.
+    pub fn stage_number(&self) -> Option<usize> {
+        let mut order = stage::ORDER.iter();
+        order.position(|l| *l == self.level_index).map(|i| i + 1)
+    }
+
     /// The stage that follows this one, if it is implemented.
     pub fn next_level(&self) -> Option<usize> {
-        let next = self.level_index + 1;
-        stage::of_level(next).map(|_| next)
+        let mut order = stage::ORDER.into_iter();
+        order.find(|l| *l == self.level_index)?;
+        order.next()
     }
 
     fn enter(&mut self, phase: Phase) {
@@ -345,6 +364,13 @@ impl Game {
         self.blocks.clear();
         let stage = self.stage();
         self.slots = vec![Slot::Armed; stage.map_or(0, |s| s.placements.len())];
+        let third = self.level_index == stage3::LEVEL;
+        self.floor = third.then(|| Floor::new(self.checkpoint));
+        self.walls = if third {
+            stage3::walls(&self.rom)
+        } else {
+            Vec::new()
+        };
         self.boss = Boss::of_level(self.level_index);
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
@@ -373,7 +399,10 @@ impl Game {
                 };
                 (low, high, stage2::CAMERA_OFFSET)
             }
-            _ => (0, top, 128),
+            _ => match self.floor.map(|f| f.camera()) {
+                Some(y) => (y, y, 128),
+                None => (0, top, 128),
+            },
         }
     }
 
@@ -502,12 +531,12 @@ impl Game {
         let rests = stands + stage::CHEERS;
         if self.time > rests + stage::LEAVES {
             self.door_wait += 1;
-            if self.next_level().is_some() {
+            if let Some(next) = self.next_level() {
                 if self.door_wait > PAUSE {
                     self.checkpoint = 0;
                     // Arthur goes on as he is.
                     let armor = self.player.armor;
-                    self.select_level(self.level_index + 1);
+                    self.select_level(next);
                     self.player.wear(&self.rom, armor);
                     self.events.push(Event::Blackout);
                     self.enter(Phase::Map);
@@ -547,6 +576,9 @@ impl Game {
 
     fn play(&mut self, input: Input, pressed: Input) {
         let playing = self.phase == Phase::Play;
+        if let Some(floor) = &mut self.floor {
+            floor.step();
+        }
         self.update_blocks();
         self.step_player(input, pressed);
         self.step_magic(input, pressed);
@@ -578,6 +610,7 @@ impl Game {
                     platform: false,
                     only_arthur: false,
                     rise: 0,
+                    carry: 0,
                 }),
                 Kind::Chest if a.stage > 0 => self.blocks.push(Block {
                     left: x - 14,
@@ -587,6 +620,7 @@ impl Game {
                     platform: false,
                     only_arthur: true,
                     rise: 0,
+                    carry: 0,
                 }),
                 Kind::Plank if a.stage < 2 => self.blocks.push(Block {
                     left: x - 8,
@@ -596,10 +630,20 @@ impl Game {
                     platform: true,
                     only_arthur: false,
                     rise: 0,
+                    carry: 0,
                 }),
-                _ => self.blocks.extend(second::block(a)),
+                _ => self
+                    .blocks
+                    .extend(second::block(a).or_else(|| third::block(a))),
             }
         }
+        self.blocks.extend(self.floor.map(|f| f.block()));
+        let (cx, cy) = self.camera;
+        self.blocks.extend(self.walls.iter().filter(|b| {
+            (cx - 160..cx + SCREEN_W + 160).contains(&((b.left + b.right) / 2))
+                && b.top > cy - 64
+                && b.bottom < cy + 360
+        }));
     }
 
     fn step_player(&mut self, input: Input, pressed: Input) {
@@ -649,12 +693,37 @@ impl Game {
                 _ => {}
             }
         }
-        let drown_height = if self.level_index == 1 {
-            stage2::drown_height(x)
-        } else {
-            DROWN_Y
+        if self.floor.is_some() {
+            self.squeeze_player();
+        }
+        let (x, y) = self.player.body.px();
+        let drown_height = match self.level_index {
+            1 => stage2::drown_height(x),
+            stage3::LEVEL => stage3::drown_height(x),
+            _ => DROWN_Y,
         };
         if y < drown_height && self.player.alive() {
+            self.player.die(&self.rom);
+            self.events.push(Event::Die);
+        }
+    }
+
+    /// The ground of the third stage moves Arthur, its ceilings stop him and its mouths eat him.
+    fn squeeze_player(&mut self) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &self.blocks,
+        };
+        let (x, y) = self.player.body.px();
+        let grounded = self.player.grounded();
+        if grounded {
+            self.player.body.x += terrain.carry(x, y - ARTHUR_STANDS - 1);
+        } else if self.player.body.vy > 0 && terrain.roof(x, y + stage3::HEAD) {
+            self.player.body.vy = 0;
+        }
+        let rises = x < stage3::FLOOR_END;
+        let crushed = rises && grounded && terrain.roof(x, y + stage3::CRUSH);
+        if self.player.alive() && (crushed || stage3::swallows(x, y)) {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
@@ -715,8 +784,12 @@ impl Game {
         };
         let (cx, cy) = self.camera;
         for (i, p) in stage.placements.iter().enumerate() {
-            let near =
-                (cx - 48..cx + SCREEN_W + 48).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
+            let margin = match p.kind {
+                Kind::Bones { .. } => third::BONES_AHEAD,
+                _ => 48,
+            };
+            let near = (cx - margin..cx + SCREEN_W + margin).contains(&p.x)
+                && (cy - 32..cy + 340).contains(&p.y);
             match self.slots[i] {
                 Slot::Armed if near => {
                     self.slots[i] = Slot::Used;
@@ -737,9 +810,10 @@ impl Game {
         if self.is_exploration() || !self.player.alive() {
             return;
         }
-        if self.level_index == 1 {
-            self.spawn_second();
-            return;
+        match self.level_index {
+            1 => return self.spawn_second(),
+            stage3::LEVEL => return self.spawn_third(),
+            _ => {}
         }
         if self.spawn_timer > 0 {
             return;
@@ -859,6 +933,32 @@ impl Game {
         self.actors.extend(born.into_iter().map(|a| (a, None)));
     }
 
+    /// The same for the third stage.
+    fn spawn_third(&mut self) {
+        const MOST_GREMLINS: usize = 5;
+        if self.spawn_timer > 0 {
+            return;
+        }
+        let (x, y) = self.player.body.px();
+        let (cx, cy) = self.camera;
+        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
+        let born = if stage3::GREMLINS.contains(&x) {
+            self.spawn_timer = 60 + self.rng.below(100);
+            if count(|k| matches!(k, Kind::Gremlin { .. })) >= MOST_GREMLINS {
+                return;
+            }
+            let pot = self.rng.below(5) == 0;
+            let from = x - 60 + self.rng.below(160) as i32;
+            Actor::gremlin_at(pot, from, cy, 190 + self.rng.below(60) as i32)
+        } else if stage3::INSECTS.contains(&x) {
+            self.spawn_timer = 300;
+            Actor::new(Kind::Insect, cx + SCREEN_W, y)
+        } else {
+            return;
+        };
+        self.actors.push((born, None));
+    }
+
     /// Wind and rain. They change nothing in the game.
     fn blow(&mut self) {
         if self.level_index != 0 {
@@ -903,6 +1003,7 @@ impl Game {
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
+            floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
             rng: &mut self.rng,
             events: &mut self.events,
@@ -930,6 +1031,7 @@ impl Game {
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
+            floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
             rng: &mut self.rng,
             events: &mut self.events,
@@ -1002,6 +1104,7 @@ impl Game {
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
+            floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
             rng: &mut self.rng,
             events: &mut self.events,
@@ -1229,6 +1332,7 @@ impl Game {
                     | Kind::Decor { .. }
                     | Kind::Trap { .. }
                     | Kind::Column { .. }
+                    | Kind::Slab
             )
         };
         out.extend(
@@ -1239,6 +1343,15 @@ impl Game {
         );
         for (a, _) in &self.actors {
             a.extra_sprites(&mut out);
+        }
+        if let Some(floor) = &self.floor {
+            let tiles = floor.tiles(self.camera.0, SCREEN_W);
+            out.extend(tiles.map(|(x, y, frame)| Sprite {
+                x,
+                y,
+                flip: false,
+                image: Image::Table(crate::actors::table::FLOOR, frame),
+            }));
         }
         out.extend(
             self.actors
@@ -1268,7 +1381,9 @@ impl Game {
     pub fn arm(&mut self, weapon: Weapon) {
         self.player.weapon = weapon;
     }
+
     /// Gives points, for tests.
+    #[doc(hidden)]
     pub fn award(&mut self, points: u32) {
         self.score += points;
     }
@@ -1285,6 +1400,7 @@ impl Game {
         self.player = Player::new(x, y, self.player.armor, self.player.weapon);
         self.actors.clear();
         self.slots.fill(Slot::Armed);
+        self.floor = self.floor.map(|_| Floor::under(x, y));
         self.center_camera();
     }
 }

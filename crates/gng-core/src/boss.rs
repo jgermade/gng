@@ -1,9 +1,11 @@
 //! The guardians at the end of each stage.
 
+mod cloud;
 mod lion;
 mod shielder;
 
 use crate::{actors::World, Sprite};
+use cloud::Cloud;
 use gng_rom::sprite::Bounds;
 use lion::Lion;
 use shielder::Shielder;
@@ -12,6 +14,7 @@ use shielder::Shielder;
 pub enum Boss {
     Shielder(Shielder),
     Lion(Lion),
+    Cloud(Cloud),
 }
 
 impl Boss {
@@ -20,6 +23,7 @@ impl Boss {
         match index {
             0 => Some(Self::Shielder(Shielder::new())),
             1 => Some(Self::Lion(Lion::new())),
+            3 => Some(Self::Cloud(Cloud::new())),
             _ => None,
         }
     }
@@ -28,6 +32,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.step(w),
             Self::Lion(b) => b.step(w),
+            Self::Cloud(b) => b.step(w),
         }
     }
 
@@ -36,6 +41,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.defeated(),
             Self::Lion(b) => b.defeated(),
+            Self::Cloud(b) => b.defeated(),
         }
     }
 
@@ -43,6 +49,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.position(),
             Self::Lion(b) => b.position(),
+            Self::Cloud(b) => b.position(),
         }
     }
 
@@ -51,6 +58,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.struck(at, shot, power),
             Self::Lion(b) => b.struck(at, shot, power),
+            Self::Cloud(b) => b.struck(at, shot, power),
         }
     }
 
@@ -58,6 +66,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.harms(at, hurt),
             Self::Lion(b) => b.harms(at, hurt),
+            Self::Cloud(b) => b.harms(at, hurt),
         }
     }
 
@@ -65,6 +74,7 @@ impl Boss {
         match self {
             Self::Shielder(b) => b.sprites(out),
             Self::Lion(b) => b.sprites(out),
+            Self::Cloud(b) => b.sprites(out),
         }
     }
 }

@@ -117,9 +117,8 @@ fn the_stage_can_be_completed() {
     for _ in 0..300 {
         g.step(Input(0));
     }
-    assert!(g.left());
-    g.step(Input(Input::START));
-    assert_eq!(g.phase(), Phase::Title);
+    // The third stage has number 3 in the ROM.
+    assert_eq!((g.level_index(), g.phase()), (3, Phase::Map));
 }
 
 /// Ways of the devil, seen from far enough to be let alone.

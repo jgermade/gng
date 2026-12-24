@@ -73,7 +73,11 @@ const SILENCE: u8 = 0xF0;
 
 fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
     // Each stage has its song, followed by the one of its boss.
-    let songs = 0x0C + 2 * (level as u8).min(1);
+    let songs = match level {
+        0 => 0x0C,
+        1 => 0x0E,
+        _ => 0x10,
+    };
     match event {
         // Heard in the original at the same moments.
         Event::Appear => songs,
@@ -100,7 +104,7 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         },
         Event::MirrorLands => 0x41,
         Event::Clang => 0x36,
-        Event::Kill if level == 1 => 0x6A,
+        Event::Kill if level > 0 => 0x6A,
         Event::Kill => 0x4F,
         Event::Hurt => 0x45,
         Event::Die => 0x08,
@@ -116,6 +120,12 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::FireBursts => 0x60,
         Event::LionLands => 0x61,
         Event::LionDies => 0x62,
+        Event::KnightCrawls => 0x24,
+        Event::GremlinDives => 0x6D,
+        Event::TongueSlaps => 0x6E,
+        Event::CloudRumbles => 0x27,
+        Event::CloudRushes => 0x28,
+        Event::CloudDies => 0x70,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
         Event::BossHit => 0x67,

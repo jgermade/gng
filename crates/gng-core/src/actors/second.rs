@@ -168,6 +168,7 @@ pub fn block(a: &Actor) -> Option<Block> {
         platform: false,
         only_arthur: false,
         rise: 0,
+        carry: 0,
     };
     match a.kind {
         Kind::Pillar => Some(solid(14, 20, 30)),

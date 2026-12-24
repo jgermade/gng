@@ -12,6 +12,7 @@ use crate::{
 use gng_rom::{sprite::Bounds, Rom};
 
 pub mod second;
+pub mod third;
 
 /// Composite sprite tables in the ROM.
 pub mod table {
@@ -61,6 +62,22 @@ pub mod table {
     pub const EMBER: u32 = 0x3_4A46;
     pub const SPIT: u32 = 0x3_487A;
     pub const KEY: u32 = 0x4_B066;
+    pub const FLOOR: u32 = 0x2_F0BA;
+    pub const KNIGHT: u32 = 0x3_E982;
+    pub const GREMLIN: u32 = 0x2_E83E;
+    pub const STONE: u32 = 0x3_41DA;
+    pub const CLAM: u32 = 0x2_ECB0;
+    pub const STUMP: u32 = 0x3_562A;
+    pub const SLAB: u32 = 0x3_D42C;
+    pub const JAWS: u32 = 0x3_C96A;
+    pub const BONE: u32 = 0x3_C410;
+    pub const BLUE_FLAME: u32 = 0x2_F2FE;
+    pub const TONGUE_SLIDE: u32 = 0x2_740A;
+    pub const TONGUE_WORM: u32 = 0x2_97DA;
+    pub const TONGUE_SHORT: u32 = 0x2_7E70;
+    pub const TONGUE_STILL: u32 = 0x3_D36E;
+    pub const TONGUE_LONG: u32 = 0x2_864E;
+    pub const TONGUE_LAST: u32 = 0x2_8E48;
 }
 
 /// Terrain box of walking creatures.
@@ -186,6 +203,39 @@ pub enum Kind {
     Spit,
     /// Opens the door that the boss guarded.
     Key,
+    // From here on, those of the third stage (see `third`).
+    /// Hangs from a wall or a ceiling until the floor reaches it.
+    Knight {
+        post: u8,
+    },
+    KnightSword,
+    Gremlin {
+        pot: bool,
+    },
+    Stone,
+    /// A flying shell. Those far into the cave are faster.
+    Clam {
+        far: bool,
+    },
+    /// Closes the way in the cave.
+    Stump,
+    /// The drawing of a floating stone, which is solid by itself.
+    Slab,
+    /// The mouth of a statue.
+    Jaws {
+        look: u8,
+    },
+    Tongue {
+        lick: third::Lick,
+    },
+    BlueFlame,
+    /// Where bones come from.
+    Bones {
+        left: bool,
+    },
+    Bone {
+        left: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +266,8 @@ pub struct World<'a> {
     pub terrain: &'a Terrain<'a>,
     /// Arthur's position.
     pub target: (i32, i32),
+    /// Surface of the floor that rises, in the third stage.
+    pub floor: Option<i32>,
     /// Left edge of the screen.
     pub camera: (i32, i32),
     pub rng: &'a mut Rng,
@@ -324,7 +376,7 @@ impl Actor {
             Kind::Vulture | Kind::Fire => 2,
             Kind::Chest => 3,
             Kind::Pigman => 6,
-            _ => second::health(kind),
+            _ => second::health(kind).max(third::health(kind)),
         };
         let frame = match kind {
             Kind::Effect { first, .. } => first,
@@ -393,7 +445,7 @@ impl Actor {
             Kind::Vomit if self.stage == 0 => 83,
             Kind::Vomit => 88,
             Kind::Chest if self.stage > 0 && self.time > 30 => 103,
-            _ => return self.second_boxes(),
+            _ => return self.second_boxes().or_else(|| self.third_boxes()),
         })
     }
 
@@ -465,6 +517,7 @@ impl Actor {
                 | Kind::Spell
                 | Kind::Fireball { .. }
                 | Kind::ThrownSkull
+                | Kind::Stone
                 | Kind::StarMan
                 | Kind::Glint
                 | Kind::Eye
@@ -509,7 +562,7 @@ impl Actor {
             Kind::Reaper { .. } | Kind::Vulture => 100,
             Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
-            _ => second::score(self.kind),
+            _ => second::score(self.kind).max(third::score(self.kind)),
         }
     }
 
@@ -542,6 +595,7 @@ impl Actor {
                 self.enter(pig::HIT);
             }
             self.second_hit(w);
+            self.third_hit(w);
             return false;
         }
         self.remove = true;
@@ -590,10 +644,14 @@ impl Actor {
                 return false;
             }
             _ => {
-                if let Some((table, first, last, ticks)) = second::death(self.kind) {
+                let death = second::death(self.kind).or_else(|| third::death(self.kind));
+                if let Some((table, first, last, ticks)) = death {
                     w.spawned.push(effect(table, first, last, ticks));
                 }
-                if self.kind == (Kind::Bat { pot: true }) {
+                if matches!(
+                    self.kind,
+                    Kind::Bat { pot: true } | Kind::Gremlin { pot: true }
+                ) {
                     w.spawned.push(Actor::new(Kind::Pot, x, y - 12));
                 }
             }
@@ -713,7 +771,10 @@ impl Actor {
                 self.body.vy -= 0x38;
                 self.body.advance();
             }
-            _ => self.second_step(w),
+            _ => {
+                self.second_step(w);
+                self.third_step(w);
+            }
         }
         // Forget things that are far away; placed ones come back with the level.
         let (sx, sy) = (self.body.px().0 - w.camera.0, self.body.px().1 - w.camera.1);
@@ -721,6 +782,9 @@ impl Actor {
         // A devil that flies finds Arthur by itself.
         let margin = match self.kind {
             Kind::Windmill => 100,
+            // Tongues are placed at one of their ends.
+            Kind::Tongue { .. } => 320,
+            Kind::Bones { .. } | Kind::Bone { .. } => third::BONES_AHEAD,
             Kind::Devil { .. } if self.stage > 0 => 300,
             _ => 0,
         };
@@ -1133,6 +1197,7 @@ impl Actor {
             }));
         }
         self.second_extra_sprites(out);
+        self.third_extra_sprites(out);
         if self.kind == Kind::Spell {
             let (x, y) = self.body.px();
             for star in 0..6 {
@@ -1172,7 +1237,7 @@ impl Actor {
             Kind::Fireball { .. } => table::FIREBALL,
             Kind::Effect { table, .. } => table,
             Kind::ArmorPiece => table::ARMOR_PIECES,
-            _ => return self.second_sprite(),
+            _ => return self.second_sprite().or_else(|| self.third_sprite()),
         };
         let (x, y) = self.body.px();
         Some(Sprite {

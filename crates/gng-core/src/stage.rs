@@ -1,6 +1,6 @@
 //! What the implemented stages have in common.
 
-use crate::{actors::Kind, stage1, stage2};
+use crate::{actors::Kind, stage1, stage2, stage3};
 
 pub struct Placement {
     pub kind: Kind,
@@ -40,11 +40,15 @@ pub const KEY_BONUS: u32 = 5000;
 pub const CHEERS: u32 = 120;
 pub const LEAVES: u32 = 48;
 
+/// Levels of the implemented stages, in the order of the game.
+pub const ORDER: [usize; 3] = [0, 1, 3];
+
 /// The stage of a level, if it is implemented.
 pub fn of_level(index: usize) -> Option<&'static Stage> {
     match index {
         0 => Some(&stage1::STAGE),
         1 => Some(&stage2::STAGE),
+        3 => Some(&stage3::STAGE),
         _ => None,
     }
 }

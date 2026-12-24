@@ -11,7 +11,7 @@ const LANDING_DEPTH: i32 = 12;
 const SHIN: i32 = 10;
 
 /// A solid object that is not part of the map (gravestones, bridge planks).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Block {
     pub left: i32,
     pub right: i32,
@@ -23,6 +23,8 @@ pub struct Block {
     pub only_arthur: bool,
     /// How much its top rises from the left end to the right one. `top` is its middle.
     pub rise: i32,
+    /// Speed that it gives to who stands on it.
+    pub carry: i32,
 }
 
 impl Block {
@@ -73,6 +75,16 @@ impl Terrain<'_> {
     /// Whether the point just below height `y` is inside something solid.
     pub fn solid(&self, x: i32, y: i32) -> bool {
         self.level.solid(x, y - 1) || self.block(x, y).is_some()
+    }
+
+    /// Speed of the ground just below height `y`.
+    pub fn carry(&self, x: i32, y: i32) -> i32 {
+        self.block(x, y).map_or(0, |b| b.carry)
+    }
+
+    /// Whether the point is inside a solid object that stops things from below too.
+    pub fn roof(&self, x: i32, y: i32) -> bool {
+        self.block(x, y).is_some_and(|b| !b.platform)
     }
 
     /// Height of the surface at `x`, searching up to `up` pixels above and `down` below `y`.
@@ -264,6 +276,7 @@ pub(crate) mod tests {
             platform: true,
             only_arthur: false,
             rise: 8,
+            carry: 0,
         };
         assert_eq!([0, 16, 31].map(|x| block.top_at(x)), [46, 50, 53]);
     }
@@ -279,6 +292,7 @@ pub(crate) mod tests {
             platform: false,
             only_arthur: false,
             rise: 0,
+            carry: 0,
         }];
         let t = Terrain {
             level: &level,

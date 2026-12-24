@@ -359,6 +359,7 @@ mod tests {
         let mut world = World {
             terrain: &terrain,
             target: (x, 330),
+            floor: None,
             camera: (6138, 256),
             rng,
             events: &mut Vec::new(),

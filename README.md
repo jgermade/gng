@@ -1,9 +1,35 @@
-# boilerplait
+# gng
 
-A project template with built-in conventions for AI coding agents.
+A port of the 1988 arcade game *Ghouls'n Ghosts* to the browser, with a completely new engine
+written in Rust and compiled to WebAssembly. Graphics, maps, animations and music are read
+from the original ROM set, which **is not included**: the player supplies it, and it is
+processed in their browser without being uploaded anywhere.
 
-- [`AGENTS.md`](AGENTS.md) — rules for agents (`CLAUDE.md` symlinks to it).
+The first stage can be played from start to boss. The other stages can be walked through, but
+have no enemies yet. See [`ROADMAP/`](ROADMAP/) for the plan.
+
+## Build and play
+
+Needs a Rust toolchain with the `wasm32-unknown-unknown` target.
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+tools/build.sh
+```
+
+```bash
+python3 -m http.server -d dist 8000
+```
+
+Then open <http://localhost:8000> and choose the ZIP of the ROM set. The keys are shown on the
+page.
+
+## Documentation
+
+- [`STACK.md`](STACK.md) — architecture, commands and rules specific to this project.
+- [`AGENTS.md`](AGENTS.md) — generic rules for agents (`CLAUDE.md` symlinks to it).
 - [`ROADMAP/`](ROADMAP/) — project plan by date, with Mermaid Gantt diagrams.
 - [`RECORD/`](RECORD/) — project memory (`.WIP` append-only, `.completed` read-only).
-
-All code and documentation in this repository are written in English.

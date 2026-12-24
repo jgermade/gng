@@ -16,7 +16,7 @@ const FREE_ARM: u32 = 0x2_3A8E;
 const TAIL: u32 = 0x2_3CCC;
 const HEAD: u32 = 0x2_14E2;
 const FLOOR_Y: i32 = 112;
-const HEALTH: u8 = 20;
+const HEALTH: u8 = 22;
 
 /// Poses of the arm that holds the head: arm frame, head position relative to the hips and
 /// head frame. Ordered from the head held high to the head near the ground.

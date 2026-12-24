@@ -387,7 +387,6 @@ impl Actor {
                 self.frame = [2, 2, 6, 6, 3, 4, 5, 4, 3, 2][(self.time / 12 % 10) as usize];
                 self.face(w.target.0);
                 if self.time > 60 && dx.abs() < 100 {
-                    w.events.push(Event::VultureDive);
                     self.enter(1);
                 }
             }

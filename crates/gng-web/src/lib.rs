@@ -73,7 +73,7 @@ const SILENCE: u8 = 0xF0;
 
 fn sound(event: Event) -> u8 {
     match event {
-        // Measured, except where noted.
+        // Heard in the original at the same moments, except where noted.
         Event::Start => 0x4C,
         Event::Appear => 0x0C,
         Event::Jump => 0x3D,
@@ -81,17 +81,17 @@ fn sound(event: Event) -> u8 {
         Event::Throw => 0x30,
         Event::Clang => 0x36,
         Event::Kill => 0x4F,
-        Event::Hurt => 0x67,
+        Event::Hurt => 0x45,
         Event::Die => 0x08,
         // Not found in the original yet: borrowed from inserting a coin.
         Event::Pickup => 0x4C,
         Event::ReaperRise => 0x4E,
-        Event::VultureDive => 0x45,
         Event::PlantSpit => 0x52,
         Event::NinjaFlight => 0x54,
         Event::PigmanGrunt => 0x68,
         Event::ChestRise => 0x50,
         Event::BossWake => 0x0D,
+        Event::BossHit => 0x67,
         Event::BossFire => 0x58,
         Event::BossDie => 0x57,
         Event::Clear => 0x02,

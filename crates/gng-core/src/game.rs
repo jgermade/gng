@@ -42,12 +42,12 @@ pub enum Event {
     Die,
     Pickup,
     ReaperRise,
-    VultureDive,
     PlantSpit,
     NinjaFlight,
     PigmanGrunt,
     ChestRise,
     BossWake,
+    BossHit,
     BossFire,
     BossDie,
     Clear,
@@ -475,8 +475,12 @@ impl Game {
                     && a.target()
                         .is_some_and(|t| overlap(a.body.px(), t, at, bounds))
             });
-            if struck.is_some() {
-                world.events.push(Event::Clang);
+            if let Some(damaged) = struck {
+                world.events.push(if damaged {
+                    Event::BossHit
+                } else {
+                    Event::Clang
+                });
             } else if let Some((actor, slot)) = hit {
                 let killed = actor.damage(&mut world);
                 if killed {

@@ -396,3 +396,59 @@ fn the_map_shows_where_arthur_is_after_losing_a_life() {
     }
     assert_eq!(g.phase(), Phase::Ready);
 }
+
+#[test]
+fn the_opening_scene_comes_before_the_first_stage_only() {
+    let Some(path) = std::env::var_os("GNG_ROM") else {
+        return;
+    };
+    let zip = std::fs::read(path).unwrap();
+    let mut game = Game::new(Rom::from_zip(&zip).unwrap());
+    let g = &mut game;
+    let begin = |g: &mut Game| {
+        g.step(Input(0));
+        g.step(Input(Input::START));
+    };
+    begin(g);
+    // The whole scene: its song, two thunderbolts and silence at the end.
+    let (mut events, mut frames, mut shown) = (Vec::new(), 0, 0);
+    while g.phase() == Phase::Intro {
+        g.step(Input(0));
+        events.extend(g.events().iter().copied());
+        frames += 1;
+        shown += usize::from(g.intro_view().is_some() && g.phase() == Phase::Intro);
+    }
+    assert_eq!((g.phase(), frames, shown), (Phase::Ready, 638, 602));
+    let expected = [
+        Event::Intro,
+        Event::Thunder,
+        Event::Thunder,
+        Event::Blackout,
+        Event::Appear,
+    ];
+    assert_eq!(events, expected);
+
+    // A button cuts it, but start does not.
+    let mut game = Game::new(Rom::from_zip(&zip).unwrap());
+    let g = &mut game;
+    begin(g);
+    for _ in 0..100 {
+        g.step(Input(0));
+    }
+    g.step(Input(Input::START));
+    assert!(g.intro_view().is_some());
+    g.step(Input(Input::JUMP));
+    assert_eq!((g.phase(), g.intro_view()), (Phase::Intro, None));
+    assert!(g.events().contains(&Event::Blackout));
+    for _ in 0..20 {
+        g.step(Input(0));
+    }
+    assert_eq!(g.phase(), Phase::Ready);
+
+    // Practising another stage goes straight to it.
+    let mut game = Game::new(Rom::from_zip(&zip).unwrap());
+    game.step(Input(0));
+    game.step(Input(Input::RIGHT));
+    begin(&mut game);
+    assert_eq!((game.level_index(), game.phase()), (1, Phase::Ready));
+}

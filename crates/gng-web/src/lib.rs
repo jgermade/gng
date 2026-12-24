@@ -76,9 +76,10 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
     let songs = 0x0C + 2 * (level as u8).min(1);
     match event {
         // Heard in the original at the same moments.
-        Event::Start => 0x4C,
         Event::Appear => songs,
-        Event::Blackout => SILENCE,
+        Event::Start | Event::Blackout => SILENCE,
+        Event::Intro => 0x00,
+        Event::Thunder => 0x4C,
         Event::Map => 0x0A,
         Event::Jump => 0x3D,
         Event::Land => 0x3E,

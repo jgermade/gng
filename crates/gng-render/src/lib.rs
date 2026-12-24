@@ -3,8 +3,11 @@
 mod hud;
 mod town;
 
-use gng_core::{Game, Image, Phase, Sprite};
-use gng_rom::{level::Tile, Level, Palette, Part, Rom, TRANSPARENT};
+use gng_core::{Game, Image, Phase, Sprite, DEMON_CAMERA, INTRO_CAMERA, LIGHT};
+use gng_rom::{
+    level::{Tile, LEVEL_COUNT},
+    Level, Palette, Part, Rom, TRANSPARENT,
+};
 
 pub const WIDTH: usize = gng_core::SCREEN_W as usize;
 pub const HEIGHT: usize = gng_core::SCREEN_H as usize;
@@ -142,6 +145,11 @@ impl Frame {
                     self.part(rom, x, y, part, sprite.flip, palettes);
                 }
             }
+            Image::Figure(at) => {
+                for part in rom.figure(at).into_iter().rev() {
+                    self.part(rom, x, y, part, sprite.flip, palettes);
+                }
+            }
             // Earlier parts are in front.
             Image::Table(table, frame) => {
                 for part in rom.sprite_frame(table, frame).into_iter().rev() {
@@ -181,9 +189,55 @@ impl Frame {
         }
     }
 
+    /// The scene before the first stage, unless the screen is black.
+    fn intro(&mut self, game: &Game) {
+        let Some(view) = game.intro_view() else {
+            return;
+        };
+        let (rom, world, camera) = (game.rom(), game.world(), INTRO_CAMERA);
+        let index = LEVEL_COUNT - 1;
+        let mut palettes = Level::picture_palettes(rom, index);
+        dim(&mut palettes, view.light);
+        self.layer(
+            DEMON_CAMERA,
+            8,
+            &palettes,
+            |x, y| Level::text_tile(rom, index, x, y),
+            |c, r| rom.tile8_row(c, r),
+        );
+        if view.garden {
+            // A dark backdrop hides the face of the demon, but not all the clouds around it.
+            let mut palettes = world.back_palettes;
+            dim(&mut palettes, view.light);
+            self.layer(
+                (0, 0),
+                32,
+                &palettes,
+                |x, y| world.back_tile(x, y),
+                |c, r| rom.tile32_row(c, r),
+            );
+            let mut palettes = world.front_palettes;
+            dim(&mut palettes, view.light);
+            self.layer(
+                camera,
+                16,
+                &palettes,
+                |x, y| world.front_tile(x, y),
+                |c, r| rom.tile16_row(c, r),
+            );
+        }
+        for sprite in view.sprites.into_iter().rev() {
+            self.sprite(rom, world, camera, sprite);
+        }
+    }
+
     pub fn draw(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
         self.clear();
+        if game.phase() == Phase::Intro {
+            self.intro(game);
+            return;
+        }
         if game.phase() == Phase::Map {
             self.world_map(game);
             return;
@@ -309,6 +363,13 @@ fn fade_clouds(palettes: &mut [Palette; 32], camera_x: i32) {
     let darkness = (camera_x - 2130).clamp(0, 232);
     for channel in palettes[4..8].as_flattened_mut().as_flattened_mut() {
         *channel = (i32::from(*channel) * (348 - darkness) / 348) as u8;
+    }
+}
+
+/// Each color of the hardware has a brightness. The lowest one is a third of the highest.
+fn dim(palettes: &mut [Palette; 32], light: u32) {
+    for channel in palettes.as_flattened_mut().as_flattened_mut() {
+        *channel = (u32::from(*channel) * (LIGHT + 2 * light) / (3 * LIGHT)) as u8;
     }
 }
 

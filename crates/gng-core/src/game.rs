@@ -5,6 +5,7 @@ use crate::{
     boss::Boss,
     camera::Height,
     input::Input,
+    intro,
     magic::{Charge, Double, Mirror, Spell},
     map,
     physics::{overlap, Block, Terrain},
@@ -32,6 +33,8 @@ const ARTHUR_STANDS: i32 = 26;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Title,
+    /// The scene before the first stage.
+    Intro,
     /// The map of the world, before going on.
     Map,
     Ready,
@@ -51,6 +54,10 @@ pub enum Event {
     Blackout,
     /// The map appears.
     Map,
+    /// The opening scene appears.
+    Intro,
+    /// A thunderbolt in that scene.
+    Thunder,
     Jump,
     Land,
     Throw,
@@ -220,6 +227,10 @@ impl Game {
     /// The map of the world, with its colors.
     pub fn world(&self) -> &Level {
         &self.world
+    }
+    /// What the opening scene shows now, or nothing if the screen is black.
+    pub fn intro_view(&self) -> Option<intro::View> {
+        intro::view(self.time)
     }
     /// What the map shows now, or nothing if the screen is black.
     pub fn map_view(&self) -> Option<map::View> {
@@ -392,10 +403,16 @@ impl Game {
                     self.checkpoint = 0;
                     self.player.weapon = Weapon::Lance;
                     self.reset_stage();
-                    self.events.extend([Event::Start, Event::Appear]);
-                    self.enter(Phase::Ready);
+                    self.events.push(Event::Start);
+                    if self.level_index == 0 {
+                        self.enter(Phase::Intro);
+                    } else {
+                        self.events.push(Event::Appear);
+                        self.enter(Phase::Ready);
+                    }
                 }
             }
+            Phase::Intro => self.show_intro(pressed),
             Phase::Map => self.show_map(pressed),
             Phase::Ready => {
                 // Let Arthur settle on the ground, without input.
@@ -414,6 +431,28 @@ impl Game {
                     self.enter(Phase::Title);
                 }
             }
+        }
+    }
+
+    fn show_intro(&mut self, pressed: Input) {
+        if intro::begins(self.time) {
+            self.events.push(Event::Intro);
+        }
+        if intro::thunders(self.time) {
+            self.events.push(Event::Thunder);
+        }
+        let mut ends = intro::ends(self.time);
+        if pressed.held(Input::FIRE | Input::JUMP) {
+            let next = intro::skip(self.time);
+            ends |= next != self.time;
+            self.time = next;
+        }
+        if ends {
+            self.events.push(Event::Blackout);
+        }
+        if intro::is_over(self.time) {
+            self.events.push(Event::Appear);
+            self.enter(Phase::Ready);
         }
     }
 

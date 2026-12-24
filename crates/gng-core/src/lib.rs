@@ -10,6 +10,7 @@ mod boss;
 mod camera;
 mod game;
 mod input;
+mod intro;
 mod magic;
 mod map;
 mod physics;
@@ -22,6 +23,7 @@ mod weapons;
 
 pub use game::{Event, Game, Hud, Phase};
 pub use input::Input;
+pub use intro::{View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
 pub use magic::Charge;
 pub use map::View as MapView;
 pub use player::{Armor, Player, Weapon};
@@ -53,6 +55,8 @@ pub enum Image {
     Table(u32, u16),
     /// The same, upside down.
     Upside(u32, u16),
+    /// Address of a figure of the opening scene.
+    Figure(u32),
 }
 
 /// One, in the results of [`sine`].

@@ -52,6 +52,8 @@ pub struct AnimFrame {
 }
 
 const SHAPES: u32 = 0xEF30;
+/// Places of the tiles in the figures of the opening scene.
+const FIGURE_SHAPES: u32 = 0x6_844C;
 
 const CONTACT_BOXES: u32 = 0x1_4BA2;
 const WEAPON_DROPS: u32 = 0x4_A2E2;
@@ -102,6 +104,28 @@ impl Rom {
     pub fn weapon_drops(&self, current: u32) -> [u8; 16] {
         let list = WEAPON_DROPS + u32::from(self.u16(WEAPON_DROPS + 2 * current));
         std::array::from_fn(|i| self.u8(list + i as u32))
+    }
+
+    /// A figure of the opening scene: tile count, shape, attribute, duration and tiles. Each
+    /// place in the shape is relative to the previous one, with Y growing upwards.
+    pub fn figure(&self, at: u32) -> Vec<Part> {
+        let attr = self.u16(at + 4);
+        let shape = FIGURE_SHAPES + u32::from(self.u16(at + 2));
+        let mut place = FIGURE_SHAPES.wrapping_add_signed(self.i16(shape).into());
+        // Size bits describe a single big sprite.
+        let n = if attr & 0xFF00 != 0 { 1 } else { self.u16(at) };
+        let (mut x, mut y) = (0, 0);
+        let mut parts = Vec::new();
+        for i in 0..u32::from(n) {
+            x += i32::from(self.i16(place));
+            y -= i32::from(self.i16(place + 2));
+            place += 4;
+            let code = self.u16(at + 8 + 2 * i);
+            if code != 0 {
+                parts.push(Part::new(x, y, code, attr));
+            }
+        }
+        parts
     }
 
     pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {
@@ -175,6 +199,23 @@ mod tests {
             }
         );
         assert_eq!((f.part.w, f.part.h, f.part.x, f.part.y), (3, 3, -24, -24));
+    }
+
+    #[test]
+    fn figures_chain_their_places_and_skip_missing_tiles() {
+        let r = rom(&[
+            (0x6_844E, &[0x20]),
+            (0x6_846C, &[0xFFF0, 16, 0, 0xFFF0, 16, 16]),
+            (0x100, &[3, 2, 0x25, 9, 0x111, 0, 0x222]),
+            (0x120, &[6, 2, 0x2101, 9, 0x333]),
+        ]);
+        let small = r.figure(0x100);
+        assert_eq!(small.len(), 2);
+        assert_eq!((small[0].x, small[0].y), (-16, -16));
+        assert_eq!((small[1].x, small[1].y, small[1].code), (0, -16, 0x222));
+        assert!(small[1].flip_x && small[1].palette == 5);
+        let big = r.figure(0x120);
+        assert_eq!((big.len(), big[0].w, big[0].h), (1, 2, 3));
     }
 
     #[test]

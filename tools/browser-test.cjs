@@ -65,7 +65,12 @@ const server = http.createServer((req, res) => {
     await page.waitForTimeout(500);
     await shot('title');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(2300);
+    await page.waitForTimeout(1500);
+    const scene = await screen();
+    assert(scene.colors > 40, `the opening scene is drawn (${scene.colors} colors)`);
+    await shot('intro');
+    await page.keyboard.press('KeyX');
+    await page.waitForTimeout(2700);
     const before = await screen();
     assert(before.colors > 40, `the level is drawn (${before.colors} colors)`);
     await page.keyboard.down('ArrowRight');

@@ -9,12 +9,17 @@ pub const PLAYABLE_LEVELS: [usize; 8] = [0, 1, 2, 3, 4, 5, 7, 9];
 pub const BLOCK_W: i32 = 384;
 pub const BLOCK_H: i32 = 256;
 
+const TEXT_DESC: u32 = 0x8_9B00;
 const FRONT_DESC: u32 = 0x8_9B58;
 const BACK_DESC: u32 = 0x8_9BB0;
+const TEXT_MAP: u32 = 0x8_9C88;
 const FRONT_MAP: u32 = 0x8_C508;
 const BACK_MAP: u32 = 0x9_1608;
+const TEXT_BLOCKS: u32 = 0x9_3E88;
 const FRONT_BLOCKS: u32 = 0xA_1088;
 const BACK_BLOCKS: u32 = 0xF_4488;
+/// Pieces of 2x2 tiles that make the blocks of text.
+const TEXT_PIECES: u32 = 0xF_C288;
 const TEXT_PALETTES: u32 = 0x8_0000;
 const FRONT_PALETTES: u32 = 0x8_1600;
 const BACK_PALETTES: u32 = 0x8_4200;
@@ -151,6 +156,32 @@ impl Level {
             .find(|&y| (0..g.width).any(|x| used(x, y)))
             .map_or(1, |y| y + 1);
         (w * BLOCK_W, h * BLOCK_H)
+    }
+
+    /// Palettes of [`text_tile`](Self::text_tile). The text of the game uses others.
+    pub fn picture_palettes(rom: &Rom, index: usize) -> [Palette; 32] {
+        let desc = TEXT_DESC + index.min(LEVEL_COUNT - 1) as u32 * 8;
+        rom.palettes(TEXT_PALETTES + u32::from(rom.u16(desc + 4)))
+    }
+
+    /// 8x8 tile containing the pixel (`x`, `y`) of the picture that the original keeps in the
+    /// layer of the text. Only the opening scene uses it.
+    pub fn text_tile(rom: &Rom, index: usize, x: i32, y: i32) -> Tile {
+        let desc = TEXT_DESC + index.min(LEVEL_COUNT - 1) as u32 * 8;
+        let Some(b) =
+            grid(rom, desc, TEXT_MAP, 1).block(x.div_euclid(BLOCK_W), y.div_euclid(BLOCK_H))
+        else {
+            return Tile::EMPTY;
+        };
+        let (cx, cy) = (x.rem_euclid(BLOCK_W) / 8, y.rem_euclid(BLOCK_H) / 8);
+        let piece = (cx / 2 * 16 + cy / 2) as u32;
+        let piece = TEXT_PIECES + u32::from(rom.u16(TEXT_BLOCKS + b * 0x300 + piece * 2));
+        // From the top, by columns.
+        let at = piece + (cx % 2 * 2 + 1 - cy % 2) as u32 * 4;
+        Tile {
+            code: rom.u16(at).wrapping_add(0x2000),
+            attr: rom.u16(at + 2),
+        }
     }
 
     /// Front tile containing the world pixel (`x`, `y`).

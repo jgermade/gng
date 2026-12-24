@@ -54,6 +54,7 @@ pub struct AnimFrame {
 const SHAPES: u32 = 0xEF30;
 
 const CONTACT_BOXES: u32 = 0x1_4BA2;
+const WEAPON_DROPS: u32 = 0x4_A2E2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactBoxes {
@@ -95,6 +96,12 @@ impl Rom {
             weapon: bounds(at),
             arthur: bounds(at + 4),
         }
+    }
+
+    /// Weapons that can be found in stage 1 when carrying `current`, all with the same chance.
+    pub fn weapon_drops(&self, current: u32) -> [u8; 16] {
+        let list = WEAPON_DROPS + u32::from(self.u16(WEAPON_DROPS + 2 * current));
+        std::array::from_fn(|i| self.u8(list + i as u32))
     }
 
     pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {

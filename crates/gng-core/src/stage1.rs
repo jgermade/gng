@@ -33,7 +33,7 @@ pub const BOSS_X: i32 = 5234;
 pub const BOSS_TRIGGER: i32 = 5080;
 
 #[rustfmt::skip]
-pub const PLACEMENTS: [Placement; 53] = [
+pub const PLACEMENTS: [Placement; 56] = [
     at(Kind::Grave, 360, 61), at(Kind::Grave, 584, 58),
     at(Kind::Grave, 1160, 69), at(Kind::Grave, 1640, 67),
     at(Kind::Vulture, 912, 160), at(Kind::Vulture, 1136, 176), at(Kind::Vulture, 1296, 160),
@@ -53,7 +53,8 @@ pub const PLACEMENTS: [Placement; 53] = [
     at(Kind::Plank, 2744, 44), at(Kind::Plank, 2760, 44), at(Kind::Plank, 2776, 44),
     at(Kind::Plank, 2792, 44), at(Kind::Plank, 2808, 44), at(Kind::Plank, 2824, 44),
     at(Kind::Plank, 2840, 44), at(Kind::Plank, 2856, 44), at(Kind::Plank, 2872, 44),
-    at(Kind::Chest, 790, 95), at(Kind::Chest, 1488, 94), at(Kind::Chest, 3596, 66),
+    at(Kind::Chest, 790, 95), at(Kind::Chest, 1488, 94), at(Kind::Chest, 2230, 61),
+    at(Kind::Chest, 3596, 66), at(Kind::Chest, 3872, 215), at(Kind::Chest, 4296, 343),
     at(Kind::Chest, 4452, 165),
     at(Kind::Pigman, 4368, 359), at(Kind::Pigman, 4600, 480),
 ];

@@ -4,7 +4,7 @@
 use crate::{
     game::Event,
     physics::{bounds, Body, Terrain},
-    player::{Aim, Throw, Weapon},
+    player::{Armor, Weapon},
     px, Image, Rng, Sprite,
 };
 use gng_rom::{sprite::Bounds, Rom};
@@ -22,8 +22,12 @@ pub mod table {
     pub const PIGMAN: u32 = 0x4_7C2E;
     pub const CHEST: u32 = 0x4_86E2;
     pub const ITEMS: u32 = 0x4_A8BA;
+    pub const STEEL_ARMOR: u32 = 0x4_8A62;
+    pub const GOLD_ARMOR: u32 = 0x4_8A66;
+    pub const MAGICIAN: u32 = 0x4_8FB6;
+    pub const SPELL_SMOKE: u32 = 0x4_9954;
+    pub const STAR: u32 = 0x4_9C40;
     pub const SPARK: u32 = 0x7_19A0;
-    pub const LANCE: u32 = 0x7_0D78;
     pub const FIREBALL: u32 = 0x2_1D18;
     pub const ARMOR_PIECES: u32 = 0xC84E;
 }
@@ -34,7 +38,9 @@ const WALKER: Bounds = bounds(0, 0, 6, 18);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Weapon(Weapon),
-    Armor,
+    Armor(Armor),
+    /// A figure of Arthur, worth points.
+    Statue,
 }
 
 /// How a ninja crosses the screen.
@@ -63,6 +69,12 @@ pub enum Kind {
         /// Breaks through the stone of high places instead of rising from the grass.
         stone: bool,
     },
+    /// Carried by some reapers.
+    Pot,
+    /// Comes out of a chest to turn Arthur into a duck.
+    Magician,
+    /// A ring of stars.
+    Spell,
     Vulture,
     Fire,
     Skull,
@@ -102,6 +114,8 @@ pub struct Actor {
     pub frame: u16,
     pub right: bool,
     pub health: u8,
+    /// Whether a reaper carries a pot.
+    pot: bool,
     pub remove: bool,
 }
 
@@ -115,6 +129,34 @@ pub struct World<'a> {
     pub rng: &'a mut Rng,
     pub events: &'a mut Vec<Event>,
     pub spawned: Vec<Actor>,
+    pub armor: Armor,
+    /// Weapons that can be found now, all with the same chance.
+    pub drops: [Weapon; 16],
+    /// Chests seen since the beginning of the stage.
+    pub chests: &'a mut u32,
+}
+
+impl World<'_> {
+    fn draw_weapon(&mut self) -> Item {
+        Item::Weapon(self.drops[self.rng.below(16) as usize])
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Magician,
+    Armor(Armor),
+    Weapon,
+}
+
+/// Content of the `n`th chest of the stage for what Arthur wears.
+fn chest_content(n: u32, armor: Armor) -> Content {
+    match (n % 8, armor) {
+        (0 | 4 | 6, _) | (1 | 5, Armor::None) => Content::Magician,
+        (2, _) | (_, Armor::Gold) => Content::Weapon,
+        (_, Armor::Steel) => Content::Armor(Armor::Gold),
+        (_, Armor::None) => Content::Armor(Armor::Steel),
+    }
 }
 
 /// Frames of a reaper and how long each lasts.
@@ -186,8 +228,9 @@ fn at_time(steps: &[(u16, u32)], mut time: u32) -> Option<usize> {
 impl Actor {
     pub fn new(kind: Kind, x: i32, y: i32) -> Self {
         let health = match kind {
-            Kind::Ninja(_) | Kind::Reaper { .. } => 1,
-            Kind::Vulture | Kind::Fire | Kind::Chest => 2,
+            Kind::Ninja(_) | Kind::Reaper { .. } | Kind::Magician => 1,
+            Kind::Vulture | Kind::Fire => 2,
+            Kind::Chest => 3,
             Kind::Pigman => 6,
             _ => 0,
         };
@@ -201,6 +244,7 @@ impl Actor {
             frame: 0,
             right: false,
             health,
+            pot: false,
             remove: false,
         }
     }
@@ -280,6 +324,8 @@ impl Actor {
     pub fn target(&self, rom: &Rom) -> Option<Bounds> {
         let untouchable = match self.kind {
             Kind::Grave => return Some(bounds(-2, -7, 22, 11)),
+            // Only when it opens its cape.
+            Kind::Magician => return (self.stage == 1).then_some(bounds(0, 0, 10, 18)),
             Kind::Reaper { stone } => match self.stage {
                 0 => at_time(rise(stone), self.time)
                     .is_some_and(|i| i < REAPER_OUT - usize::from(stone)),
@@ -310,19 +356,19 @@ impl Actor {
     pub fn score(&self) -> u32 {
         match self.kind {
             Kind::Reaper { .. } | Kind::Vulture => 100,
-            Kind::Ninja(_) | Kind::Fire => 200,
+            Kind::Ninja(_) | Kind::Fire | Kind::Magician => 200,
             Kind::Pigman => 500,
             _ => 0,
         }
     }
 
     /// Reacts to a weapon. Returns true if this kills it.
-    pub fn damage(&mut self, w: &mut World) -> bool {
+    pub fn damage(&mut self, w: &mut World, power: u8) -> bool {
         let spinning = matches!(self.kind, Kind::Ninja(_)) && !self.open();
         if self.health == 0 || spinning {
             return false;
         }
-        self.health -= 1;
+        self.health = self.health.saturating_sub(power);
         if self.health > 0 {
             if self.kind == Kind::Pigman {
                 self.enter(pig::HIT);
@@ -344,19 +390,31 @@ impl Actor {
             )
         };
         match self.kind {
-            Kind::Reaper { .. } => w.spawned.push(effect(table::REAPER, 37, 42, 4)),
+            Kind::Reaper { .. } => {
+                w.spawned.push(effect(table::REAPER, 37, 42, 4));
+                if let Some((x, y)) = self.pot_position() {
+                    let away = if self.right { 256 } else { -256 };
+                    w.spawned
+                        .push(Actor::new(Kind::Pot, x, y).moving(away, 944));
+                }
+            }
+            Kind::Magician => w.spawned.push(effect(table::MAGICIAN, 15, 15, 24)),
             Kind::Vulture => w.spawned.push(effect(table::VULTURE, 26, 31, 4)),
             Kind::Ninja(_) => w.spawned.push(effect(table::NINJA, 17, 22, 4)),
             Kind::Fire => w.spawned.push(effect(table::FIRE, 15, 20, 5)),
             Kind::Pigman => w.spawned.push(effect(table::PIGMAN, 12, 22, 4)),
             Kind::Chest => {
                 w.spawned.push(effect(table::CHEST, 7, 11, 4));
-                let item = match w.rng.below(4) {
-                    0 | 1 => Item::Armor,
-                    2 => Item::Weapon(Weapon::Dagger),
-                    _ => Item::Weapon(Weapon::Axe),
+                let content = chest_content(self.age, w.armor);
+                let found = match content {
+                    Content::Magician => Actor::new(Kind::Magician, x, y + 2),
+                    Content::Armor(a) => Actor::new(Kind::Item(Item::Armor(a)), x, y + 12),
+                    Content::Weapon => {
+                        w.events.push(Event::Pickup);
+                        Actor::new(Kind::Item(w.draw_weapon()), x, y + 16)
+                    }
                 };
-                w.spawned.push(Actor::new(Kind::Item(item), x, y));
+                w.spawned.push(found);
                 return false;
             }
             _ => {}
@@ -399,24 +457,33 @@ impl Actor {
                     self.remove |= self.time >= 8;
                 }
             }
+            Kind::Pot => self.pot(w),
+            Kind::Magician => self.magician(w),
+            Kind::Spell => {
+                self.body.advance();
+                self.remove |= self.time > 60;
+            }
             Kind::Chest => {
                 if self.stage == 0 {
                     // Rises from the ground once Arthur has gone past it.
                     if (80..200).contains(&dx) {
                         w.events.push(Event::ChestRise);
+                        // What it holds depends on how many came before.
+                        self.age = *w.chests;
+                        *w.chests += 1;
                         self.enter(1);
                     }
                 } else {
-                    self.frame = (self.time / 6).min(5) as u16;
+                    self.frame = (self.time / 6).min(5) as u16 + u16::from(self.health == 1);
                 }
             }
             Kind::Item(item) => {
                 w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x20);
+                let blink = (self.time / 5 % 2) as u16;
                 self.frame = match item {
-                    Item::Weapon(Weapon::Lance) => 5,
-                    Item::Weapon(Weapon::Dagger) => 7,
-                    Item::Weapon(Weapon::Axe) => 13,
-                    Item::Armor => 21,
+                    Item::Weapon(weapon) => 5 + 2 * weapon as u16 + blink,
+                    Item::Statue => 19 + blink,
+                    Item::Armor(_) => 0,
                 };
                 self.remove |= self.time > 900;
             }
@@ -458,6 +525,9 @@ impl Actor {
             0 => {
                 if self.time == 1 {
                     w.events.push(Event::ReaperRise);
+                }
+                if self.time == 1 {
+                    self.pot = w.rng.below(4) == 0;
                 }
                 self.right = dx > 0;
                 match at_time(rise(stone), self.time) {
@@ -745,6 +815,95 @@ impl Actor {
         }
     }
 
+    fn pot(&mut self, w: &mut World) {
+        if self.stage == 0 {
+            if w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x50) {
+                self.body.vx = 0;
+                self.enter(1);
+            }
+        } else {
+            self.frame = (self.time / 4) as u16;
+            if self.frame > 4 {
+                self.remove = true;
+                let item = if w.rng.below(8) == 0 {
+                    w.draw_weapon()
+                } else {
+                    Item::Statue
+                };
+                let (x, y) = self.body.px();
+                w.spawned.push(Actor::new(Kind::Item(item), x, y));
+            }
+        }
+    }
+
+    fn magician(&mut self, w: &mut World) {
+        const BLANK: u16 = 14;
+        self.face(w.target.0);
+        let flicker = |frame, time: u32| if time.is_multiple_of(2) { frame } else { BLANK };
+        match self.stage {
+            0 => {
+                self.frame = match self.time {
+                    ..=5 => 0,
+                    6..=48 => flicker(1, self.time),
+                    _ => 2,
+                };
+                if self.time >= 53 {
+                    self.enter(1);
+                }
+            }
+            1 => {
+                self.frame = 4;
+                if self.time >= 8 {
+                    self.enter(2);
+                    let (x, y) = self.body.px();
+                    let (dx, dy) = (w.target.0 - x, w.target.1 - y);
+                    // Straight at Arthur, at 580/256 pixels per frame.
+                    let distance = (dx * dx + dy * dy).isqrt().max(1);
+                    let spell = Actor::new(Kind::Spell, x, y);
+                    w.spawned
+                        .push(spell.moving(dx * 580 / distance, dy * 580 / distance));
+                }
+            }
+            _ => {
+                self.frame = flicker(3, self.time);
+                self.remove |= self.time >= 110;
+            }
+        }
+    }
+
+    /// Where a reaper carries its pot: behind it.
+    fn pot_position(&self) -> Option<(i32, i32)> {
+        let (x, y) = self.body.px();
+        let out = self.stage != 0 || self.time > 52;
+        (self.pot && out).then_some((x - 6 * self.side(), y + 10))
+    }
+
+    /// Pictures besides the main one.
+    pub fn extra_sprites(&self, out: &mut Vec<Sprite>) {
+        if let Some((x, y)) = self.pot_position() {
+            out.push(Sprite {
+                x,
+                y,
+                flip: self.right,
+                image: Image::Table(table::ITEMS, 0),
+            });
+        }
+        if self.kind == Kind::Spell {
+            let (x, y) = self.body.px();
+            for star in 0..6 {
+                let turn = f64::from(star * 60) + f64::from(self.time) * 12.5;
+                let (sin, cos) = turn.to_radians().sin_cos();
+                let radius = 14.0 + f64::from(self.time) / 8.0;
+                out.push(Sprite {
+                    x: x + (radius * cos) as i32,
+                    y: y + (radius * sin) as i32,
+                    flip: false,
+                    image: Image::Table(table::STAR, (self.time % 7) as u16),
+                });
+            }
+        }
+    }
+
     pub fn sprite(&self) -> Option<Sprite> {
         let table = match self.kind {
             Kind::Grave => table::GRAVE,
@@ -758,7 +917,12 @@ impl Actor {
             Kind::Pigman | Kind::Vomit => table::PIGMAN,
             Kind::Chest if self.stage == 0 => return None,
             Kind::Chest => table::CHEST,
-            Kind::Item(_) => table::ITEMS,
+            Kind::Item(Item::Armor(Armor::Gold)) => table::GOLD_ARMOR,
+            Kind::Item(Item::Armor(_)) => table::STEEL_ARMOR,
+            Kind::Item(_) | Kind::Pot => table::ITEMS,
+            Kind::Magician => table::MAGICIAN,
+            // Drawn by `extra_sprites`.
+            Kind::Spell => return None,
             Kind::Fireball { .. } => table::FIREBALL,
             Kind::Effect { table, .. } => table,
             Kind::ArmorPiece => table::ARMOR_PIECES,
@@ -774,87 +938,20 @@ impl Actor {
     }
 }
 
-/// A weapon in flight.
-#[derive(Debug, Clone)]
-pub struct Shot {
-    pub weapon: Weapon,
-    pub body: Body,
-    pub aim: Aim,
-    pub left: bool,
-    pub time: u32,
-    pub remove: bool,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Shot {
-    /// Most shots of a kind that can be in the air at once.
-    pub fn limit(weapon: Weapon) -> usize {
-        match weapon {
-            Weapon::Lance => 3,
-            Weapon::Dagger => 4,
-            Weapon::Axe => 2,
-        }
-    }
-
-    pub fn new(weapon: Weapon, throw: Throw) -> Self {
-        let mut body = Body::at(throw.x, throw.y);
-        let side = if throw.left { -1 } else { 1 };
-        let speed = match weapon {
-            Weapon::Lance => px(6),
-            Weapon::Dagger => px(8),
-            Weapon::Axe => px(4),
-        };
-        (body.vx, body.vy) = match (throw.aim, weapon) {
-            (Aim::Forward, Weapon::Axe) => (side * speed, 0x300),
-            (Aim::Forward, _) => (side * speed, 0),
-            (Aim::Up, _) => (0, speed - px(1)),
-            (Aim::Down, _) => (0, px(1) - speed),
-        };
-        Self {
-            weapon,
-            body,
-            aim: throw.aim,
-            left: throw.left,
-            time: 0,
-            remove: false,
-        }
-    }
-
-    pub fn bounds(&self) -> Bounds {
-        match (self.weapon, self.aim) {
-            (Weapon::Axe, _) => bounds(0, 0, 12, 12),
-            (_, Aim::Forward) => bounds(0, 0, 16, 2),
-            _ => bounds(0, 0, 3, 16),
-        }
-    }
-
-    pub fn step(&mut self, terrain: &Terrain, camera: (i32, i32)) {
-        self.time += 1;
-        if self.weapon == Weapon::Axe {
-            self.body.vy -= 0x20;
-        }
-        self.body.advance();
-        let (x, y) = self.body.px();
-        let (sx, sy) = (x - camera.0, y - camera.1);
-        let landed = self.weapon == Weapon::Axe && self.body.vy < 0 && terrain.solid(x, y);
-        self.remove |= landed || !(-24..408).contains(&sx) || !(0..290).contains(&sy);
-    }
-
-    pub fn sprite(&self) -> Sprite {
-        let (x, y) = self.body.px();
-        let image = match (self.weapon, self.aim) {
-            (Weapon::Lance, Aim::Forward) => Image::Table(table::LANCE, 0),
-            (Weapon::Lance, _) => Image::Table(table::LANCE, 1),
-            (Weapon::Dagger, _) => Image::Table(table::ITEMS, 7),
-            (Weapon::Axe, _) => Image::Table(table::ITEMS, 13),
-        };
-        // The lance table points right; the item sprites point left.
-        let points_right = self.weapon != Weapon::Dagger;
-        let spin = self.weapon == Weapon::Axe && self.time / 6 % 2 == 1;
-        Sprite {
-            x,
-            y,
-            flip: (self.left == points_right) != spin,
-            image,
-        }
+    #[test]
+    fn chests_hold_what_arthur_needs() {
+        let row = |armor| [0, 1, 2, 3].map(|n| chest_content(n, armor));
+        use Content::{Magician, Weapon};
+        assert_eq!(
+            row(Armor::None),
+            [Magician, Magician, Weapon, Content::Armor(Armor::Steel)]
+        );
+        let gold = Content::Armor(Armor::Gold);
+        assert_eq!(row(Armor::Steel), [Magician, gold, Weapon, gold]);
+        assert_eq!(row(Armor::Gold), [Magician, Weapon, Weapon, Weapon]);
     }
 }

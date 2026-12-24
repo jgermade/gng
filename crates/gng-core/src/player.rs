@@ -22,6 +22,12 @@ const THROW_RECOVERY: u8 = 10;
 /// Animation records are grouped by armor, 0x180 bytes per group.
 const RECORDS: u32 = 0x1_42FA;
 const GROUP: u32 = 0x180;
+/// Turned into a duck.
+const DUCK_STAND: u32 = 0x1_477A;
+const DUCK_WALK: u32 = 0x1_478A;
+const DUCK_JUMP: u32 = 0x1_47CA;
+const DUCK_SPEED: i32 = 460;
+const DUCK_TIME: u32 = 306;
 const HURT_RECORDS: u32 = 0x1_47FA;
 const DEATH_RECORDS: u32 = 0x1_481A;
 const DEATH_LENGTH: u32 = 8;
@@ -52,7 +58,23 @@ pub enum Armor {
 pub enum Weapon {
     Lance,
     Dagger,
+    /// A bottle that sets the ground on fire.
+    Fire,
+    Sword,
     Axe,
+    Disc,
+}
+
+impl Weapon {
+    /// In the order of the original.
+    pub const ALL: [Self; 6] = [
+        Self::Lance,
+        Self::Dagger,
+        Self::Fire,
+        Self::Sword,
+        Self::Axe,
+        Self::Disc,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,13 +98,14 @@ enum State {
     Dead,
 }
 
-/// A weapon leaving Arthur's hand.
+/// A weapon leaving Arthur's hand. The position is Arthur's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Throw {
     pub x: i32,
     pub y: i32,
     pub left: bool,
     pub aim: Aim,
+    pub low: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +116,8 @@ pub struct Player {
     pub(crate) facing_left: bool,
     /// Remaining frames of invulnerability.
     pub(crate) safe: u32,
+    /// Remaining frames as a duck.
+    duck: u32,
     state: State,
     /// Address of the first record of the current animation, and position in it.
     anim: u32,
@@ -109,6 +134,7 @@ impl Player {
             weapon,
             facing_left: false,
             safe: SAFE_TIME,
+            duck: 0,
             state: State::Air {
                 gravity: FALL_GRAVITY,
             },
@@ -122,6 +148,13 @@ impl Player {
     }
 
     fn record(&self, pose: u32) -> u32 {
+        if self.duck > 0 {
+            return match pose {
+                pose::WALK => DUCK_WALK,
+                pose::JUMP_FORWARD | pose::JUMP_UP => DUCK_JUMP,
+                _ => DUCK_STAND,
+            };
+        }
         RECORDS + self.armor as u32 * GROUP + pose
     }
 
@@ -163,6 +196,35 @@ impl Player {
         self.safe == 0 && self.alive() && self.state != State::Hurt
     }
 
+    pub fn is_duck(&self) -> bool {
+        self.duck > 0
+    }
+
+    /// The magician's spell.
+    pub(crate) fn enchant(&mut self, rom: &Rom) {
+        if self.alive() && self.state != State::Hurt {
+            self.transform(rom, DUCK_TIME);
+        }
+    }
+
+    fn transform(&mut self, rom: &Rom, duck: u32) {
+        let foot = self.foot(rom);
+        self.duck = duck;
+        self.throwing = false;
+        if matches!(self.state, State::Ladder | State::LadderTop) {
+            self.state = State::Air {
+                gravity: FALL_GRAVITY,
+            };
+        }
+        let pose = if self.grounded() {
+            pose::STAND
+        } else {
+            pose::JUMP_UP
+        };
+        self.play(rom, self.record(pose), 0);
+        self.body.y += px(foot - self.foot(rom));
+    }
+
     pub(crate) fn grounded(&self) -> bool {
         self.state == State::Ground
     }
@@ -174,6 +236,7 @@ impl Player {
             return;
         }
         self.armor = Armor::None;
+        self.duck = 0;
         self.throwing = false;
         self.state = State::Hurt;
         self.body.vx = if self.facing_left {
@@ -188,6 +251,7 @@ impl Player {
     pub(crate) fn die(&mut self, rom: &Rom) {
         if self.alive() {
             self.state = State::Dying;
+            self.duck = 0;
             self.throwing = false;
             self.body.vx = 0;
             self.body.vy = 0;
@@ -235,6 +299,10 @@ impl Player {
         pressed: Input,
     ) -> Option<Throw> {
         self.safe = self.safe.saturating_sub(1);
+        if self.duck == 1 {
+            self.transform(rom, 0);
+        }
+        self.duck = self.duck.saturating_sub(1);
         match self.state {
             State::Ground => self.on_ground(rom, terrain, input, pressed),
             State::Air { gravity } => self.in_air(rom, terrain, input, pressed, gravity),
@@ -284,18 +352,12 @@ impl Player {
         self.throwing = true;
         self.play(rom, self.record(pose), 0);
         let (x, y) = self.body.px();
-        let side = if self.facing_left { -1 } else { 1 };
-        let (dx, dy) = match (aim, pose) {
-            (Aim::Up, _) => (0, 22),
-            (Aim::Down, _) => (0, -22),
-            (_, pose::THROW_LOW) => (14, -8),
-            _ => (14, 6),
-        };
         Throw {
-            x: x + side * dx,
-            y: y + dy,
+            x,
+            y,
             left: self.facing_left,
             aim,
+            low: pose == pose::THROW_LOW,
         }
     }
 
@@ -342,7 +404,8 @@ impl Player {
                 self.facing_left = dir < 0;
             }
             let crouched = input.held(Input::DOWN);
-            if pressed.held(Input::FIRE) {
+            let armed = self.duck == 0;
+            if armed && pressed.held(Input::FIRE) {
                 thrown = Some(match (crouched, input.held(Input::UP)) {
                     (true, _) => self.throw(rom, pose::THROW_LOW, Aim::Forward),
                     (_, true) => self.throw(rom, pose::THROW_UP, Aim::Up),
@@ -351,8 +414,13 @@ impl Player {
             } else if crouched {
                 self.animate(rom, self.record(pose::CROUCH), 1);
             } else if dir != 0 {
-                self.body.vx = dir * WALK_SPEED;
-                self.animate(rom, self.record(pose::WALK), 6);
+                let (speed, length) = if armed {
+                    (WALK_SPEED, 6)
+                } else {
+                    (DUCK_SPEED, 4)
+                };
+                self.body.vx = dir * speed;
+                self.animate(rom, self.record(pose::WALK), length);
             } else {
                 self.animate(rom, self.record(pose::STAND), 1);
             }
@@ -412,7 +480,7 @@ impl Player {
                 };
                 self.play(rom, self.record(pose), 0);
             }
-        } else if pressed.held(Input::FIRE) {
+        } else if self.duck == 0 && pressed.held(Input::FIRE) {
             thrown = Some(if input.held(Input::UP) {
                 self.throw(rom, pose::THROW_UP, Aim::Up)
             } else if input.held(Input::DOWN) {
@@ -433,6 +501,9 @@ impl Player {
 
     fn grab_ladder(&mut self, rom: &Rom, terrain: &Terrain, input: Input) -> bool {
         let center = (self.body.y >> 8) + self.frame(rom).body.y;
+        if self.duck > 0 {
+            return false;
+        }
         if input.held(Input::UP) {
             if let Some(delta) = self.ladder(terrain, center + 4) {
                 self.body.x += px(delta);

@@ -50,6 +50,14 @@ fn the_stage_can_be_completed() {
     travel(g, Input::UP, |_, y| y >= 250);
     travel(g, Input::RIGHT, |x, _| x >= 4510);
     travel(g, Input::UP, |_, y| y >= 376);
+    travel(g, Input::LEFT, |x, _| x <= 4340);
+    // A chest rises in front of the ladder, down the slope: crouch to hit it. Whatever it
+    // holds, wait until it has passed.
+    for t in 0..700 {
+        g.protect(9);
+        let fire = if t % 20 < 2 { Input::FIRE } else { 0 };
+        g.step(Input(if t < 400 { Input::DOWN | fire } else { 0 }));
+    }
     travel(g, Input::LEFT, |x, _| x <= 4290);
     travel(g, Input::UP, |_, y| y >= 440);
     travel(g, Input::RIGHT, |x, _| x >= 5090);
@@ -154,4 +162,61 @@ fn passing_enemies_cannot_be_ignored() {
         count(Event::ReaperRise)
     );
     assert!(!seen.contains(&Event::Hurt));
+}
+
+/// Walks past the first chest and opens it with three lances.
+fn open_first_chest(game: &mut Game) {
+    game.teleport(750, 110);
+    let mut hold = |buttons: u8, frames| {
+        for _ in 0..frames {
+            game.protect(9);
+            game.step(Input(buttons));
+        }
+    };
+    hold(0, 30);
+    hold(Input::RIGHT, 72);
+    hold(0, 60);
+    hold(Input::LEFT, 2);
+    for _ in 0..3 {
+        hold(Input::FIRE, 2);
+        hold(0, 28);
+    }
+}
+
+#[test]
+fn the_magician_turns_arthur_into_a_duck() {
+    let Some(mut game) = game() else { return };
+    open_first_chest(&mut game);
+    let mut frames = 0;
+    for _ in 0..600 {
+        game.protect(9);
+        game.step(Input(Input::FIRE));
+        if game.player().is_duck() {
+            frames += 1;
+            assert_eq!(game.hud().weapon, None);
+            assert!(!game.events().contains(&Event::Throw));
+        }
+    }
+    assert!((300..310).contains(&frames), "{frames}");
+    assert_eq!(game.player().armor, Armor::Steel);
+}
+
+#[test]
+fn every_weapon_can_be_thrown_everywhere() {
+    use gng_core::Weapon;
+    let Some(mut game) = game() else { return };
+    for weapon in Weapon::ALL {
+        game.arm(weapon);
+        for aim in [0, Input::UP, Input::DOWN] {
+            let mut thrown = 0;
+            for t in 0..240 {
+                game.protect(9);
+                let fire = if t % 4 < 2 { Input::FIRE } else { 0 };
+                let jump = if t % 60 < 2 { Input::JUMP } else { 0 };
+                game.step(Input(aim | fire | jump));
+                thrown += game.events().iter().filter(|e| **e == Event::Throw).count();
+            }
+            assert!(thrown >= 3, "{weapon:?} {aim}: {thrown}");
+        }
+    }
 }

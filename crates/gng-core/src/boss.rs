@@ -178,14 +178,14 @@ impl Boss {
     }
 
     /// Checks a weapon against the boss: `None` if it misses, else whether it did damage.
-    pub fn struck(&mut self, at: (i32, i32), shot: Bounds) -> Option<bool> {
+    pub fn struck(&mut self, at: (i32, i32), shot: Bounds, power: u8) -> Option<bool> {
         if self.state != State::Fighting {
             return None;
         }
         if overlap(at, shot, self.head(), bounds(0, 0, 16, 18)) {
             if self.flash == 0 {
                 self.flash = 12;
-                self.health -= 1;
+                self.health = self.health.saturating_sub(power);
                 if self.health == 0 {
                     self.state = State::Dying;
                     self.time = 0;
@@ -278,6 +278,9 @@ mod tests {
             rng: &mut Rng::new(1),
             events: &mut Vec::new(),
             spawned: Vec::new(),
+            armor: crate::Armor::Steel,
+            drops: [crate::Weapon::Lance; 16],
+            chests: &mut 0,
         };
         boss.step(&mut world);
         world.spawned
@@ -299,16 +302,16 @@ mod tests {
             step(&mut b, 4900);
         }
         assert!(!b.fighting());
-        assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4)), None);
+        assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4), 1), None);
     }
 
     #[test]
     fn only_the_head_can_be_damaged() {
         let mut b = awake();
-        assert_eq!(b.struck(b.position(), bounds(0, 0, 4, 4)), Some(false));
+        assert_eq!(b.struck(b.position(), bounds(0, 0, 4, 4), 1), Some(false));
         assert_eq!(b.health, HEALTH);
         while b.health > 0 {
-            assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4)), Some(true));
+            assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4), 1), Some(true));
             step(&mut b, 5000);
         }
         assert!(!b.fighting() && !b.defeated());

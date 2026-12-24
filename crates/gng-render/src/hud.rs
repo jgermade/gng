@@ -105,27 +105,32 @@ impl Frame {
         }
     }
 
-    fn weapon_box(&mut self, game: &Game, weapon: Weapon) {
+    fn weapon_box(&mut self, game: &Game, weapon: Option<Weapon>) {
         let rows: [[u16; 4]; 4] = [
             [0x2580, 0x2581, 0x2582, 0x2583],
             [0x2590, 0, 0, 0x2592],
             [0x25A0, 0, 0, 0x25A2],
             [0x25B0, 0x25B1, 0x25B1, 0x25B2],
         ];
-        // The game has 2x2 icons for every weapon in the same area of the font.
-        let icon = match weapon {
-            Weapon::Lance => 0x25E5,
-            Weapon::Dagger => 0x25E7,
-            Weapon::Axe => 0x25EB,
-        };
+        // 2x2 cells for every weapon, spread over the font, and their palettes.
+        let icon = weapon.map(|w| match w {
+            Weapon::Lance => (0x25E5, BOX),
+            Weapon::Dagger => (0x25E3, BOX),
+            Weapon::Fire => (0x2605, FACE),
+            Weapon::Sword => (0x2603, BOX),
+            Weapon::Axe => (0x2607, BOX),
+            Weapon::Disc => (0x2622, 0),
+        });
         for (r, codes) in rows.iter().enumerate() {
             for (c, &code) in codes.iter().enumerate() {
-                let code = if code == 0 {
-                    icon + (r as u16 - 1) * 16 + c as u16 - 1
-                } else {
-                    code
+                let (code, palette) = match (code, icon) {
+                    (0, None) => continue,
+                    (0, Some((icon, palette))) => {
+                        (icon + (r as u16 - 1) * 16 + c as u16 - 1, palette)
+                    }
+                    _ => (code, BOX),
                 };
-                self.cell(game, 22 + c as i32, 26 + r as i32, code, BOX);
+                self.cell(game, 22 + c as i32, 26 + r as i32, code, palette);
             }
         }
     }

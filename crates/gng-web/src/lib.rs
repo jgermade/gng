@@ -73,7 +73,7 @@ const SILENCE: u8 = 0xF0;
 
 fn sound(event: Event) -> u8 {
     match event {
-        // Heard in the original at the same moments, except where noted.
+        // Heard in the original at the same moments.
         Event::Start => 0x4C,
         Event::Appear => 0x0C,
         Event::Jump => 0x3D,
@@ -83,8 +83,8 @@ fn sound(event: Event) -> u8 {
         Event::Kill => 0x4F,
         Event::Hurt => 0x45,
         Event::Die => 0x08,
-        // Not found in the original yet: borrowed from inserting a coin.
-        Event::Pickup => 0x4C,
+        Event::Pickup => 0x65,
+        Event::PickupArmor => 0x39,
         Event::ReaperRise => 0x4E,
         Event::PlantSpit => 0x52,
         Event::NinjaFlight => 0x54,
@@ -95,8 +95,7 @@ fn sound(event: Event) -> u8 {
         Event::BossFire => 0x58,
         Event::BossDie => 0x57,
         Event::Clear => 0x02,
-        // Not found either: the original map screen tune.
-        Event::GameOver => 0x0A,
+        Event::GameOver => 0x01,
     }
 }
 

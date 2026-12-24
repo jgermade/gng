@@ -1,15 +1,17 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{Actor, Flight, Item, Kind, Path, Shot, World},
+    actors::{Actor, Flight, Item, Kind, Path, World},
     boss::Boss,
     camera::Height,
     input::Input,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Weapon},
-    stage1, Rng, Sprite, SCREEN_W,
+    stage1,
+    weapons::Shot,
+    Rng, Sprite, SCREEN_W,
 };
-use gng_rom::{level::PLAYABLE_LEVELS, Level, Rom};
+use gng_rom::{level::PLAYABLE_LEVELS, sprite::Bounds, Level, Rom};
 
 const FRAMES_PER_SECOND: u32 = 60;
 const LIVES: u32 = 3;
@@ -41,7 +43,9 @@ pub enum Event {
     Kill,
     Hurt,
     Die,
+    /// Took a weapon or a statue, or it came out of a chest.
     Pickup,
+    PickupArmor,
     ReaperRise,
     PlantSpit,
     NinjaFlight,
@@ -61,7 +65,8 @@ pub struct Hud {
     pub best: u32,
     pub seconds: u32,
     pub lives: u32,
-    pub weapon: Weapon,
+    /// `None` while Arthur cannot use it.
+    pub weapon: Option<Weapon>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,11 @@ enum Slot {
     /// Its actor was created; it can come back once out of view.
     Used,
     Killed,
+}
+
+fn drops(rom: &Rom, current: Weapon) -> [Weapon; 16] {
+    rom.weapon_drops(current as u32)
+        .map(|i| Weapon::ALL[usize::from(i) % Weapon::ALL.len()])
 }
 
 pub struct Game {
@@ -96,6 +106,8 @@ pub struct Game {
     score: u32,
     best: u32,
     spawn_timer: u32,
+    /// Chests seen since the beginning of the stage.
+    chests: u32,
     events: Vec<Event>,
 }
 
@@ -131,6 +143,7 @@ impl Game {
             score: 0,
             best: 35_000,
             spawn_timer: 0,
+            chests: 0,
             events: Vec::new(),
         };
         game.reset_stage();
@@ -170,7 +183,7 @@ impl Game {
             best: self.best.max(self.score),
             seconds: self.clock.div_ceil(FRAMES_PER_SECOND),
             lives: self.lives.saturating_sub(1),
-            weapon: self.player.weapon,
+            weapon: (!self.player.is_duck()).then_some(self.player.weapon),
         }
     }
 
@@ -227,6 +240,7 @@ impl Game {
         self.boss = stage.then(Boss::new);
         self.clock = stage1::TIME_LIMITS[self.checkpoint] * FRAMES_PER_SECOND;
         self.spawn_timer = 60;
+        self.chests = 0;
         self.center_camera();
     }
 
@@ -361,7 +375,7 @@ impl Game {
         let (was_grounded, was_alive) = (self.player.grounded(), self.player.alive());
         // Ignore the button when too many weapons are in flight.
         let mut pressed = pressed;
-        if self.shots.len() >= Shot::limit(self.player.weapon) {
+        if self.shots.iter().filter(|s| s.counts()).count() >= Shot::limit(self.player.weapon) {
             pressed.0 &= !Input::FIRE;
         }
         if let Some(throw) = self.player.step(&self.rom, &terrain, input, pressed) {
@@ -462,6 +476,9 @@ impl Game {
             rng: &mut self.rng,
             events: &mut self.events,
             spawned: Vec::new(),
+            armor: self.player.armor,
+            drops: drops(&self.rom, self.player.weapon),
+            chests: &mut self.chests,
         };
         for (a, _) in &mut self.actors {
             a.step(&mut world);
@@ -477,7 +494,7 @@ impl Game {
     fn step_shots(&mut self) {
         let terrain = Terrain {
             level: &self.level,
-            blocks: &[],
+            blocks: &self.blocks,
         };
         let mut world = World {
             terrain: &terrain,
@@ -486,14 +503,21 @@ impl Game {
             rng: &mut self.rng,
             events: &mut self.events,
             spawned: Vec::new(),
+            armor: self.player.armor,
+            drops: drops(&self.rom, self.player.weapon),
+            chests: &mut self.chests,
         };
+        let mut flames = Vec::new();
         for shot in &mut self.shots {
-            shot.step(&terrain, self.camera);
-            if shot.remove {
+            shot.step(&terrain, self.camera, world.target, &mut flames);
+            let Some(bounds) = shot.bounds(&self.rom).filter(|_| !shot.remove) else {
                 continue;
-            }
-            let (at, bounds) = (shot.body.px(), shot.bounds());
-            let struck = self.boss.as_mut().and_then(|b| b.struck(at, bounds));
+            };
+            let at = shot.body.px();
+            let struck = self
+                .boss
+                .as_mut()
+                .and_then(|b| b.struck(at, bounds, shot.power()));
             let hit = self.actors.iter_mut().find(|(a, _)| {
                 !a.remove
                     && a.target(&self.rom)
@@ -506,7 +530,7 @@ impl Game {
                     Event::Clang
                 });
             } else if let Some((actor, slot)) = hit {
-                let killed = actor.damage(&mut world);
+                let killed = actor.damage(&mut world, shot.power());
                 if killed {
                     self.score += actor.score();
                 }
@@ -521,7 +545,7 @@ impl Game {
             } else {
                 continue;
             }
-            shot.remove = true;
+            shot.hit();
             let spark = Kind::Effect {
                 table: crate::actors::table::SPARK,
                 first: 2,
@@ -532,6 +556,7 @@ impl Game {
         }
         let spawned = world.spawned;
         self.shots.retain(|s| !s.remove);
+        self.shots.extend(flames);
         self.actors.retain(|(a, _)| !a.remove);
         self.actors.extend(spawned.into_iter().map(|a| (a, None)));
     }
@@ -554,21 +579,17 @@ impl Game {
         }
         match picked {
             Some(Item::Weapon(w)) => self.player.weapon = w,
-            // Armor on top of armor turns golden.
-            Some(Item::Armor) => {
-                let better = if self.player.armor == Armor::None {
-                    Armor::Steel
-                } else {
-                    Armor::Gold
-                };
-                self.player.wear(&self.rom, better);
-            }
+            Some(Item::Armor(armor)) => self.player.wear(&self.rom, armor),
+            Some(Item::Statue) => self.score += 200,
             None => {}
         }
-        if picked.is_some() {
-            self.score += 200;
-            self.events.push(Event::Pickup);
+        if let Some(item) = picked {
+            self.events.push(match item {
+                Item::Armor(_) => Event::PickupArmor,
+                _ => Event::Pickup,
+            });
         }
+        self.touch_spell(at, hurt);
         if !self.player.vulnerable() {
             return;
         }
@@ -597,6 +618,25 @@ impl Game {
             }
             self.events
                 .push(if armored { Event::Hurt } else { Event::Die });
+        }
+    }
+
+    fn touch_spell(&mut self, at: (i32, i32), hurt: Bounds) {
+        let reach = crate::physics::bounds(0, 0, 6, 6);
+        let spell = self
+            .actors
+            .iter_mut()
+            .find(|(a, _)| a.kind == Kind::Spell && overlap(a.body.px(), reach, at, hurt));
+        if let Some((spell, _)) = spell {
+            spell.remove = true;
+            self.player.enchant(&self.rom);
+            let smoke = Kind::Effect {
+                table: crate::actors::table::SPELL_SMOKE,
+                first: 1,
+                last: 6,
+                ticks: 5,
+            };
+            self.actors.push((Actor::new(smoke, at.0, at.1), None));
         }
     }
 
@@ -658,13 +698,16 @@ impl Game {
                 .filter(|(a, _)| scenery(a.kind))
                 .filter_map(|(a, _)| a.sprite()),
         );
+        for (a, _) in &self.actors {
+            a.extra_sprites(&mut out);
+        }
         out.extend(
             self.actors
                 .iter()
                 .filter(|(a, _)| !scenery(a.kind))
                 .filter_map(|(a, _)| a.sprite()),
         );
-        out.extend(self.shots.iter().map(Shot::sprite));
+        out.extend(self.shots.iter().filter_map(Shot::sprite));
         out.extend(self.player.sprite());
         out
     }
@@ -673,6 +716,12 @@ impl Game {
     #[doc(hidden)]
     pub fn protect(&mut self, frames: u32) {
         self.player.safe = frames;
+    }
+
+    /// Changes the weapon, for tests and debugging.
+    #[doc(hidden)]
+    pub fn arm(&mut self, weapon: Weapon) {
+        self.player.weapon = weapon;
     }
 
     /// Moves Arthur, for tests and debugging.

@@ -541,7 +541,7 @@ impl Actor {
                     out.push(Sprite {
                         x,
                         y,
-                        flip: look >= 2,
+                        flip: look < 2,
                         image: Image::Table(table::JAWS, frame),
                     });
                 }
@@ -579,13 +579,15 @@ impl Actor {
                         Lick::Short => 1 + (wave / 2 % 2) * 3 + from_tip % 2,
                         Lick::Still if at.0 < r.left.0 + r.step => (wave / 2 % 2) * 2,
                         Lick::Still => 1 + (wave / 2 % 2) * 2,
+                        Lick::Worm | Lick::Last if i == 0 => wave / 2 % 2,
+                        Lick::Worm | Lick::Last => 2 + wave / 2 % 2,
                         _ if i == 0 => (wave / 2 % 2) * 2,
                         _ => 1 + (wave / 2 % 2) * 2,
                     };
                     out.push(Sprite {
                         x: at.0,
                         y: at.1,
-                        flip: lick == Lick::Last,
+                        flip: false,
                         image: Image::Table(address, frame),
                     });
                 }
@@ -721,6 +723,21 @@ mod tests {
         assert_eq!(tip(100), Some(3795));
         assert_eq!(tip(200), Some(3694));
         assert_eq!(tip(300), None);
+    }
+
+    #[test]
+    fn tongues_have_one_tip() {
+        // The first picture of each pair is the tip, which is at the free end.
+        for (lick, time) in [(Lick::Worm, 200), (Lick::Last, 100)] {
+            let mut t = Actor::new(Kind::Tongue { lick }, 0, 0);
+            (t.stage, t.time) = (1, time);
+            let mut parts = Vec::new();
+            t.third_extra_sprites(&mut parts);
+            let is_tip = |s: &Sprite| matches!(s.image, Image::Table(_, 0 | 1));
+            let right = parts.iter().map(|s| s.x).max();
+            let tips: Vec<_> = parts.iter().filter(|s| is_tip(s)).map(|s| s.x).collect();
+            assert_eq!(tips, [right.unwrap()]);
+        }
     }
 
     #[test]

@@ -255,11 +255,12 @@ fn the_boss_leaves_the_key_of_the_door() {
         }
     }
     assert!(g.door_open().is_some());
-    for _ in 0..300 {
+    assert_eq!(g.next_level(), Some(5));
+    for _ in 0..1500 {
+        if (g.level_index(), g.phase()) == (5, Phase::Play) {
+            return;
+        }
         g.step(Input(0));
     }
-    // The next stage does not exist yet.
-    assert!(g.left() && g.next_level().is_none());
-    g.step(Input(Input::START));
-    assert_eq!(g.phase(), Phase::Title);
+    panic!("still in level {}", g.level_index());
 }

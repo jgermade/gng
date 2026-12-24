@@ -102,6 +102,8 @@ enum State {
     /// Casting a spell, for this many frames. Nothing can hurt him.
     Cast(u32),
     Hurt,
+    /// In the mouth of a flower, whose center is here.
+    Caught(i32),
     /// Celebrates that he has the key.
     Cheer,
     Dying,
@@ -308,6 +310,15 @@ impl Player {
         };
     }
 
+    /// A flower closes around him. He can only wait.
+    pub(crate) fn catch(&mut self, center: i32) {
+        if matches!(self.state, State::Ground | State::Air { .. }) {
+            self.throwing = false;
+            self.body.vx = 0;
+            self.state = State::Caught(center);
+        }
+    }
+
     pub(crate) fn cheer(&mut self, rom: &Rom) {
         self.duck = 0;
         self.throwing = false;
@@ -406,6 +417,11 @@ impl Player {
                     self.safe = SAFE_TIME;
                     self.stand(rom);
                 }
+                None
+            }
+            State::Caught(center) => {
+                self.body.x += (px(center) - self.body.x).clamp(-px(1), px(1));
+                self.animate(rom, self.record(pose::STAND), 1);
                 None
             }
             State::Cheer => None,

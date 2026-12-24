@@ -24,6 +24,10 @@ const TEXT_PALETTES: u32 = 0x8_0000;
 const FRONT_PALETTES: u32 = 0x8_1600;
 const BACK_PALETTES: u32 = 0x8_4200;
 const SPRITE_PALETTES: u32 = 0x8_6E00;
+/// This level replaces some palettes of its sprites with others.
+const CRYSTAL_LEVEL: usize = 5;
+const CRYSTAL_PALETTES: u32 = 0x3D42;
+const CRYSTAL_SPRITES: [usize; 4] = [4, 23, 26, 27];
 const SHAPES: u32 = 0x1_492A;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +143,15 @@ impl Level {
             text_palettes: rom.palettes(TEXT_PALETTES),
             front_palettes: rom.palettes(FRONT_PALETTES + front_pal),
             back_palettes: rom.palettes(BACK_PALETTES + back_pal),
-            sprite_palettes: rom.palettes(SPRITE_PALETTES + front_pal),
+            sprite_palettes: {
+                let mut palettes = rom.palettes(SPRITE_PALETTES + front_pal);
+                if index == CRYSTAL_LEVEL {
+                    for (i, palette) in (0..).zip(CRYSTAL_SPRITES) {
+                        palettes[palette] = rom.palette(CRYSTAL_PALETTES + i * 0x20);
+                    }
+                }
+                palettes
+            },
         }
     }
 

@@ -5,7 +5,7 @@ use crate::{
     actors::{third::Lick, Kind},
     physics::Block,
     px,
-    stage::{at, Ending, Placement, Stage},
+    stage::{at, boxes, Ending, Placement, Stage},
 };
 use gng_rom::Rom;
 
@@ -104,36 +104,14 @@ impl Floor {
     }
 }
 
-/// Groups of objects in the ROM: a count and then entries of five numbers.
+/// Groups of objects in the ROM.
 const OBJECTS: std::ops::Range<u32> = 0x1_994E..0x1_9EFA;
 /// Types of the invisible boxes that make the terrain, and address of their sizes.
 const WALLS: [(u16, u32); 2] = [(0x1505, 0x3_4DB2), (0x1512, 0x3_5C58)];
 
 /// Solid boxes of the tower and the cave, which are not in the shapes of the map.
 pub fn walls(rom: &Rom) -> Vec<Block> {
-    let mut walls = Vec::new();
-    let mut group = OBJECTS.start;
-    while group < OBJECTS.end {
-        let entries = group + 4;
-        let count = u32::from(rom.u16(group + 2)) + 1;
-        for entry in (0..count).map(|i| entries + 10 * i) {
-            let word = |i: u32| rom.u16(entry + 2 * i);
-            let Some((_, sizes)) = WALLS.iter().find(|w| w.0 == word(4)) else {
-                continue;
-            };
-            let size = |i: u32| i32::from(rom.u16(sizes + 8 * u32::from(word(3) >> 8) + 2 * i));
-            let (x, y) = (i32::from(word(1)), i32::from(word(2)));
-            walls.push(Block {
-                left: x - size(0),
-                right: x + size(0),
-                bottom: y - size(2),
-                top: y + size(2),
-                ..Block::default()
-            });
-        }
-        group = entries + 10 * count;
-    }
-    walls
+    boxes(rom, OBJECTS, &WALLS)
 }
 
 /// Below this height Arthur has fallen off the tongues.

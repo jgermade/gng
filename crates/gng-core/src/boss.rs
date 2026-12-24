@@ -2,19 +2,24 @@
 
 mod cloud;
 mod lion;
+mod shell;
 mod shielder;
 
 use crate::{actors::World, Sprite};
 use cloud::Cloud;
 use gng_rom::sprite::Bounds;
 use lion::Lion;
+use shell::Shell;
 use shielder::Shielder;
+
+pub use shell::bridge;
 
 #[derive(Debug, Clone)]
 pub enum Boss {
     Shielder(Shielder),
     Lion(Lion),
     Cloud(Cloud),
+    Shell(Shell),
 }
 
 impl Boss {
@@ -24,6 +29,7 @@ impl Boss {
             0 => Some(Self::Shielder(Shielder::new())),
             1 => Some(Self::Lion(Lion::new())),
             3 => Some(Self::Cloud(Cloud::new())),
+            crate::stage4::LEVEL => Some(Self::Shell(Shell::new())),
             _ => None,
         }
     }
@@ -33,6 +39,7 @@ impl Boss {
             Self::Shielder(b) => b.step(w),
             Self::Lion(b) => b.step(w),
             Self::Cloud(b) => b.step(w),
+            Self::Shell(b) => b.step(w),
         }
     }
 
@@ -42,6 +49,7 @@ impl Boss {
             Self::Shielder(b) => b.defeated(),
             Self::Lion(b) => b.defeated(),
             Self::Cloud(b) => b.defeated(),
+            Self::Shell(b) => b.defeated(),
         }
     }
 
@@ -50,6 +58,7 @@ impl Boss {
             Self::Shielder(b) => b.position(),
             Self::Lion(b) => b.position(),
             Self::Cloud(b) => b.position(),
+            Self::Shell(b) => b.position(),
         }
     }
 
@@ -59,6 +68,7 @@ impl Boss {
             Self::Shielder(b) => b.struck(at, shot, power),
             Self::Lion(b) => b.struck(at, shot, power),
             Self::Cloud(b) => b.struck(at, shot, power),
+            Self::Shell(b) => b.struck(at, shot, power),
         }
     }
 
@@ -67,6 +77,15 @@ impl Boss {
             Self::Shielder(b) => b.harms(at, hurt),
             Self::Lion(b) => b.harms(at, hurt),
             Self::Cloud(b) => b.harms(at, hurt),
+            Self::Shell(b) => b.harms(at, hurt),
+        }
+    }
+
+    /// The shell of the fourth stage, which is also its ground.
+    pub fn shell(&self) -> Option<&Shell> {
+        match self {
+            Self::Shell(shell) => Some(shell),
+            _ => None,
         }
     }
 
@@ -75,6 +94,7 @@ impl Boss {
             Self::Shielder(b) => b.sprites(out),
             Self::Lion(b) => b.sprites(out),
             Self::Cloud(b) => b.sprites(out),
+            Self::Shell(b) => b.sprites(out),
         }
     }
 }

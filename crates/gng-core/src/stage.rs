@@ -1,7 +1,9 @@
 //! What the implemented stages have in common.
 
-use crate::{actors::Kind, stage1, stage2, stage3};
+use crate::{actors::Kind, physics::Block, stage1, stage2, stage3, stage4};
+use gng_rom::Rom;
 
+#[derive(Debug, Clone, Copy)]
 pub struct Placement {
     pub kind: Kind,
     pub x: i32,
@@ -41,14 +43,60 @@ pub const CHEERS: u32 = 120;
 pub const LEAVES: u32 = 48;
 
 /// Levels of the implemented stages, in the order of the game.
-pub const ORDER: [usize; 3] = [0, 1, 3];
+pub const ORDER: [usize; 4] = [0, 1, 3, 5];
 
 /// The stage of a level, if it is implemented.
 pub fn of_level(index: usize) -> Option<&'static Stage> {
     match index {
         0 => Some(&stage1::STAGE),
         1 => Some(&stage2::STAGE),
-        3 => Some(&stage3::STAGE),
+        stage3::LEVEL => Some(&stage3::STAGE),
+        stage4::LEVEL => Some(&stage4::STAGE),
         _ => None,
     }
+}
+
+/// An entry of the lists of objects that the stages have in the ROM.
+pub struct Object {
+    pub kind: u16,
+    pub look: u16,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Reads a list of objects: groups of a count and entries of five numbers.
+pub fn objects(rom: &Rom, list: std::ops::Range<u32>) -> impl Iterator<Item = Object> {
+    let mut found = Vec::new();
+    let mut group = list.start;
+    while group < list.end {
+        let entries = group + 4;
+        let count = u32::from(rom.u16(group + 2)) + 1;
+        for entry in (0..count).map(|i| entries + 10 * i) {
+            let word = |i: u32| rom.u16(entry + 2 * i);
+            found.push(Object {
+                kind: word(4),
+                look: word(3),
+                x: i32::from(word(1)),
+                y: i32::from(word(2)),
+            });
+        }
+        group = entries + 10 * count;
+    }
+    found.into_iter()
+}
+
+/// The solid boxes in one of those lists, from their types and the addresses of their sizes.
+pub fn boxes(rom: &Rom, list: std::ops::Range<u32>, types: &[(u16, u32)]) -> Vec<Block> {
+    let boxed = objects(rom, list).filter_map(|object| {
+        let (_, sizes) = types.iter().find(|t| t.0 == object.kind)?;
+        let size = |i: u32| i32::from(rom.u16(sizes + 8 * u32::from(object.look >> 8) + 2 * i));
+        Some(Block {
+            left: object.x - size(0),
+            right: object.x + size(0),
+            bottom: object.y - size(2),
+            top: object.y + size(2),
+            ..Block::default()
+        })
+    });
+    boxed.collect()
 }

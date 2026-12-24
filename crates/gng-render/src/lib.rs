@@ -134,7 +134,12 @@ impl Frame {
 
     fn sprite(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), sprite: Sprite) {
         let (x, y) = (sprite.x - camera.0, screen_y(sprite.y, camera.1));
-        let palettes = &level.sprite_palettes;
+        let mut palettes = &level.sprite_palettes;
+        let mut stone = *palettes;
+        if matches!(sprite.image, Image::Table(BRIDGE, _)) {
+            stone[BRIDGE_PALETTE.0] = rom.palette(BRIDGE_PALETTE.1);
+            palettes = &stone;
+        }
         match sprite.image {
             Image::Record(at) => {
                 self.part(rom, x, y, rom.anim_frame(at).part, sprite.flip, palettes)
@@ -243,7 +248,11 @@ impl Frame {
             return;
         }
         // The backdrop scrolls at half speed.
-        let back = (camera.0 / 2, camera.1 / 2);
+        let back = if game.level_index() == FOURTH_LEVEL {
+            crystal_back(camera)
+        } else {
+            (camera.0 / 2, camera.1 / 2)
+        };
         let first_level = game.level_index() == 0;
         let second_level = game.level_index() == 1;
         let time = game.phase_time();
@@ -255,20 +264,21 @@ impl Frame {
         } else if second_level {
             town::flow(&mut front_palettes, time);
         }
-        self.layer(
-            back,
-            32,
-            &back_palettes,
-            |x, y| {
-                let tile = level.back_tile(x, y);
-                if second_level {
-                    town::back_tile(rom, tile, x, y, time)
-                } else {
-                    tile
+        let shell_dead = game.shell_dead();
+        if game.level_index() == FOURTH_LEVEL {
+            shimmer(rom, &mut front_palettes, time);
+            if camera.0 >= CAVE_X {
+                let glow = [0, 1, 2, 3, 2, 1][(time / 16 % 6) as usize];
+                back_palettes[2] = rom.palette(0x6_0B88 + glow * 0x20);
+            }
+            if let Some(dead) = shell_dead {
+                fade_shell(&mut front_palettes[SHELL_PALETTE], dead);
+                for palette in &mut back_palettes {
+                    fade_shell(palette, dead);
                 }
-            },
-            |c, r| rom.tile32_row(c, r),
-        );
+            }
+        }
+        let shell_gone = shell_dead.is_some_and(|dead| dead >= SHELL_FADES);
         let opened = game.door_open();
         let gate = Gate::of_level(game.level_index());
         let front = |x, y| {
@@ -280,12 +290,36 @@ impl Frame {
             } else if second_level {
                 town::front_tile(rom, level.front_tile(x, y), x, y, time)
             } else {
-                level.front_tile(x, y)
+                let tile = level.front_tile(x, y);
+                // The wood behind the shell repeats, so it can be taken from beside it.
+                let was_shell = BEHIND_SHELL.0.contains(&x) && BEHIND_SHELL.1.contains(&y);
+                if shell_gone && was_shell {
+                    level.front_tile(WOOD.0 + (x - WOOD.0) % WOOD.1, y)
+                } else {
+                    tile
+                }
             }
         };
-        self.layer(camera, 16, &front_palettes, front, |c, r| {
-            rom.tile16_row(c, r)
-        });
+        let back_tile = |x, y| {
+            let tile = level.back_tile(x, y);
+            if second_level {
+                town::back_tile(rom, tile, x, y, time)
+            } else {
+                tile
+            }
+        };
+        let swapped = game.level_index() == FOURTH_LEVEL && over_water(camera);
+        for is_back in [!swapped, swapped] {
+            if !is_back {
+                self.layer(camera, 16, &front_palettes, front, |c, r| {
+                    rom.tile16_row(c, r)
+                });
+            } else if !(swapped && shell_gone) {
+                self.layer(back, 32, &back_palettes, back_tile, |c, r| {
+                    rom.tile32_row(c, r)
+                });
+            }
+        }
         if second_level {
             let palettes = rom.palettes(town::FLAME_PALETTES);
             for (x, y, tile) in town::flames(rom, camera.0, time, game.door_open()) {
@@ -345,11 +379,23 @@ const THIRD_GATE: Gate = Gate {
     columns: 5,
 };
 
+const FOURTH_GATE: Gate = Gate {
+    patch: town::Patch {
+        first: 0x5_AC2A,
+        step: 0xE4,
+        rows: 8,
+        bank: 0x2000,
+    },
+    at: (256, 10),
+    columns: 7,
+};
+
 impl Gate {
     fn of_level(index: usize) -> Option<&'static Self> {
         match index {
             0 => Some(&FIRST_GATE),
             3 => Some(&THIRD_GATE),
+            FOURTH_LEVEL => Some(&FOURTH_GATE),
             _ => None,
         }
     }
@@ -363,6 +409,59 @@ impl Gate {
             self.patch
                 .tile(rom, (time / 8).min(FRAMES - 1), column, row)
         })
+    }
+}
+
+/// Number of the fourth stage in the ROM.
+const FOURTH_LEVEL: usize = 5;
+/// Its backdrop glows after the forest.
+const CAVE_X: i32 = 1300;
+/// The shell of its boss has a palette for itself.
+const SHELL_PALETTE: usize = 15;
+/// The bridge that the shell leaves, and the palette that it brings.
+const BRIDGE: u32 = 0x4_3868;
+const BRIDGE_PALETTE: (usize, u32) = (5, 0x4_36E8);
+/// Where the wood appears when the shell is gone.
+const BEHIND_SHELL: (std::ops::Range<i32>, std::ops::Range<i32>) = (3520..4048, 32..176);
+/// A part of the wood that can be seen from the beginning, and its width.
+const WOOD: (i32, i32) = (3392, 128);
+/// Frames that the shell takes to disappear once it is dead.
+const SHELL_FADES: u32 = 210;
+
+/// The water of the fourth stage and the light in its crystals change colors.
+fn shimmer(rom: &Rom, palettes: &mut [Palette; 32], time: u32) {
+    /// The first color of the water lasts longer.
+    const REST: u32 = 25;
+    let wave = (time % (REST + 36)).saturating_sub(REST) / 6;
+    palettes[3] = rom.palette(0x5_C348 + wave * 0x20);
+    let glow = [2, 3, 2, 1, 0, 1][(time / 4 % 6) as usize];
+    palettes[4] = rom.palette(0x5_C424 + glow * 0x40);
+    palettes[5] = rom.palette(0x5_C444 + glow * 0x40);
+    for (i, late) in [(28, 3), (29, 13), (30, 5)] {
+        palettes[i] = rom.palette(0x5_DFB4 + (time + late) / 6 % 3 * 0x20);
+    }
+}
+
+/// Whether the view shows the water of the fourth stage. The cracks and ends of the shell are
+/// in the layer of the backdrop, which then goes in front and moves with the level.
+fn over_water((x, y): (i32, i32)) -> bool {
+    x >= 3090 && y < 600
+}
+
+/// The backdrop of the fourth stage is higher than others.
+fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
+    if over_water(camera) {
+        (camera.0 - 1536, camera.1 + 160)
+    } else {
+        (camera.0 / 2, camera.1 / 2 + 128)
+    }
+}
+
+/// The dead shell gets darker, down to a third.
+fn fade_shell(palette: &mut Palette, time: u32) {
+    let light = 1000 - 635 * time.min(SHELL_FADES) / SHELL_FADES;
+    for channel in palette.as_flattened_mut() {
+        *channel = (u32::from(*channel) * light / 1000) as u8;
     }
 }
 

@@ -11,6 +11,7 @@ use crate::{
 };
 use gng_rom::{sprite::Bounds, Rom};
 
+pub mod fourth;
 pub mod second;
 pub mod third;
 
@@ -78,6 +79,16 @@ pub mod table {
     pub const TONGUE_STILL: u32 = 0x3_D36E;
     pub const TONGUE_LONG: u32 = 0x2_864E;
     pub const TONGUE_LAST: u32 = 0x2_8E48;
+    pub const FLOWER: u32 = 0x3_1F0A;
+    pub const CATERPILLAR: u32 = 0x3_1778;
+    pub const PEARL: u32 = 0x3_42D2;
+    pub const MORAY: u32 = 0x3_E336;
+    pub const HAND: u32 = 0x4_06AC;
+    pub const HOLE: u32 = 0x3_2488;
+    pub const BUG: u32 = 0x3_2DF8;
+    pub const ORB: u32 = 0x4_2D1E;
+    pub const LOUSE: u32 = 0x4_12F4;
+    pub const BRIDGE: u32 = 0x4_3868;
 }
 
 /// Terrain box of walking creatures.
@@ -236,6 +247,38 @@ pub enum Kind {
     Bone {
         left: bool,
     },
+    // From here on, those of the fourth stage (see `fourth`).
+    /// It goes down under Arthur, to a mouth that is `depth` pixels lower.
+    Flower {
+        depth: i16,
+    },
+    /// A stone face, and another stone that does nothing.
+    Face,
+    Headstone,
+    Ball {
+        thrower: fourth::Thrower,
+    },
+    /// Comes out of a bud and turns to Arthur.
+    Caterpillar,
+    /// Lives in the walls of the shaft.
+    Moray {
+        slides: bool,
+        right: bool,
+    },
+    /// A golden hand. Some are flat until Arthur comes.
+    Hand {
+        throws: bool,
+        right: bool,
+    },
+    /// A hole in the ice, and what comes out of it.
+    Hole,
+    Bug,
+    /// Only decoration.
+    Orb {
+        look: u16,
+    },
+    /// Born in the hearts of the boss.
+    Louse,
 }
 
 #[derive(Debug, Clone)]
@@ -256,6 +299,8 @@ pub struct Actor {
     pot: bool,
     /// Last segment of a tentacle that was hit.
     part: usize,
+    /// Last places or directions, latest first, of what follows its own head.
+    trail: Vec<(i32, i32)>,
     /// Frames left before magic can hit it again.
     pub guard: u32,
     pub remove: bool,
@@ -376,7 +421,9 @@ impl Actor {
             Kind::Vulture | Kind::Fire => 2,
             Kind::Chest => 3,
             Kind::Pigman => 6,
-            _ => second::health(kind).max(third::health(kind)),
+            _ => second::health(kind)
+                .max(third::health(kind))
+                .max(fourth::health(kind)),
         };
         let frame = match kind {
             Kind::Effect { first, .. } => first,
@@ -394,6 +441,7 @@ impl Actor {
             health,
             pot: false,
             part: 0,
+            trail: Vec::new(),
             guard: 0,
             remove: false,
         }
@@ -445,7 +493,12 @@ impl Actor {
             Kind::Vomit if self.stage == 0 => 83,
             Kind::Vomit => 88,
             Kind::Chest if self.stage > 0 && self.time > 30 => 103,
-            _ => return self.second_boxes().or_else(|| self.third_boxes()),
+            _ => {
+                return self
+                    .second_boxes()
+                    .or_else(|| self.third_boxes())
+                    .or_else(|| self.fourth_boxes())
+            }
         })
     }
 
@@ -475,6 +528,8 @@ impl Actor {
     pub fn target(&self, rom: &Rom) -> Option<Bounds> {
         let untouchable = match self.kind {
             Kind::Grave => return Some(bounds(-2, -7, 22, 11)),
+            Kind::Headstone => return Some(bounds(0, 8, 14, 24)),
+            Kind::Ball { .. } => true,
             Kind::Pillar => return Some(bounds(0, 8, 14, 24)),
             // It has no box in the ROM, but weapons bounce on it.
             Kind::Rock { .. } => return Some(bounds(0, 0, 12, 12)),
@@ -523,6 +578,7 @@ impl Actor {
                 | Kind::Eye
                 | Kind::Ember
                 | Kind::Spit
+                | Kind::Ball { .. }
         )
     }
 
@@ -532,6 +588,9 @@ impl Actor {
             return t
                 .placed(self.time, self.body.px())
                 .any(|s| overlap((s.x, s.y), Tentacle::harm(rom, &s), at, hurt));
+        }
+        if self.has_pieces() {
+            return self.pieces_touch(rom, at, hurt);
         }
         self.harm(rom)
             .is_some_and(|h| overlap(self.body.px(), h, at, hurt))
@@ -545,6 +604,9 @@ impl Actor {
                 .find(|s| overlap((s.x, s.y), Tentacle::target(rom, s), at, weapon));
             self.part = part.map_or(0, |s| s.index);
             return part.is_some();
+        }
+        if self.has_pieces() {
+            return self.pieces_struck(rom, at, weapon);
         }
         self.target(rom)
             .is_some_and(|t| overlap(self.body.px(), t, at, weapon))
@@ -562,7 +624,9 @@ impl Actor {
             Kind::Reaper { .. } | Kind::Vulture => 100,
             Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
-            _ => second::score(self.kind).max(third::score(self.kind)),
+            _ => second::score(self.kind)
+                .max(third::score(self.kind))
+                .max(fourth::score(self.kind)),
         }
     }
 
@@ -586,7 +650,8 @@ impl Actor {
             return true;
         }
         let spinning = matches!(self.kind, Kind::Ninja(_)) && !self.open();
-        if self.health == 0 || spinning {
+        let armored = self.has_pieces() && !self.head_is_hit();
+        if self.health == 0 || spinning || armored {
             return false;
         }
         self.health = self.health.saturating_sub(power);
@@ -596,6 +661,7 @@ impl Actor {
             }
             self.second_hit(w);
             self.third_hit(w);
+            self.fourth_hit(w);
             return false;
         }
         self.remove = true;
@@ -644,7 +710,10 @@ impl Actor {
                 return false;
             }
             _ => {
-                let death = second::death(self.kind).or_else(|| third::death(self.kind));
+                let death = second::death(self.kind)
+                    .or_else(|| third::death(self.kind))
+                    .or_else(|| fourth::death(self.kind));
+                self.burn_pieces(w);
                 if let Some((table, first, last, ticks)) = death {
                     w.spawned.push(effect(table, first, last, ticks));
                 }
@@ -774,6 +843,7 @@ impl Actor {
             _ => {
                 self.second_step(w);
                 self.third_step(w);
+                self.fourth_step(w);
             }
         }
         // Forget things that are far away; placed ones come back with the level.
@@ -784,6 +854,10 @@ impl Actor {
             Kind::Windmill => 100,
             // Tongues are placed at one of their ends.
             Kind::Tongue { .. } => 320,
+            // Flowers are placed at their crown, and their mouth is far below.
+            Kind::Flower { .. } => 500,
+            // Without it the stage would have no end.
+            Kind::Key => 1000,
             Kind::Bones { .. } | Kind::Bone { .. } => third::BONES_AHEAD,
             Kind::Devil { .. } if self.stage > 0 => 300,
             _ => 0,
@@ -1198,6 +1272,7 @@ impl Actor {
         }
         self.second_extra_sprites(out);
         self.third_extra_sprites(out);
+        self.fourth_extra_sprites(out);
         if self.kind == Kind::Spell {
             let (x, y) = self.body.px();
             for star in 0..6 {
@@ -1237,7 +1312,12 @@ impl Actor {
             Kind::Fireball { .. } => table::FIREBALL,
             Kind::Effect { table, .. } => table,
             Kind::ArmorPiece => table::ARMOR_PIECES,
-            _ => return self.second_sprite().or_else(|| self.third_sprite()),
+            _ => {
+                return self
+                    .second_sprite()
+                    .or_else(|| self.third_sprite())
+                    .or_else(|| self.fourth_sprite())
+            }
         };
         let (x, y) = self.body.px();
         Some(Sprite {

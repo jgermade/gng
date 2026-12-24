@@ -19,6 +19,7 @@ mod stage;
 mod stage1;
 mod stage2;
 mod stage3;
+mod stage4;
 mod tentacle;
 mod weapons;
 

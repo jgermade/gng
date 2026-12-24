@@ -92,6 +92,7 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
     let songs = match level {
         0 => 0x0C,
         1 => 0x0E,
+        5 => 0x12,
         _ => 0x10,
     };
     match event {
@@ -142,6 +143,15 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::CloudRumbles => 0x27,
         Event::CloudRushes => 0x28,
         Event::CloudDies => 0x70,
+        Event::CaterpillarWakes => 0x71,
+        Event::CaterpillarSpits => 0x72,
+        Event::FaceSpits => 0x73,
+        Event::CoinFlies => 0x76,
+        Event::MoraySpits => 0x78,
+        Event::FlowerSinks => 0x79,
+        Event::FlowerCloses => 0x7A,
+        Event::LouseHatches => 0x7E,
+        Event::WormComes => 0x2A,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
         Event::BossHit => 0x67,

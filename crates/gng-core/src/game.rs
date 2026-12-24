@@ -1,8 +1,8 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{second, third, Actor, Flight, Item, Kind, Path, World},
-    boss::Boss,
+    actors::{fourth, second, third, Actor, Flight, Item, Kind, Path, World},
+    boss::{self, Boss},
     camera::Height,
     input::Input,
     intro,
@@ -14,6 +14,7 @@ use crate::{
     stage1,
     stage2::{self, Sand},
     stage3::{self, Floor},
+    stage4,
     tentacle::Tentacle,
     weapons::Shot,
     Image, Rng, Sprite, SCREEN_W,
@@ -102,6 +103,15 @@ pub enum Event {
     CloudRumbles,
     CloudRushes,
     CloudDies,
+    FaceSpits,
+    CaterpillarWakes,
+    CaterpillarSpits,
+    MoraySpits,
+    CoinFlies,
+    FlowerSinks,
+    FlowerCloses,
+    LouseHatches,
+    WormComes,
     Clear,
     GameOver,
 }
@@ -154,7 +164,15 @@ pub struct Game {
     blocks: Vec<Block>,
     /// Solid boxes of the third stage, and its floor.
     walls: Vec<Block>,
+    /// Boxes that kill whoever touches them.
+    spikes: Vec<Block>,
+    /// Left end of the bridge that the boss of the fourth stage leaves.
+    bridge: Option<i32>,
+    /// For how many frames Arthur has walked on ice, negative to the left.
+    walked: i32,
     floor: Option<Floor>,
+    /// Everything with a fixed place in the stage, and what happened to it.
+    placements: Vec<crate::stage::Placement>,
     slots: Vec<Slot>,
     boss: Option<Boss>,
     checkpoint: usize,
@@ -223,6 +241,7 @@ impl Game {
             blocks: Vec::new(),
             walls: Vec::new(),
             floor: None,
+            placements: Vec::new(),
             slots: Vec::new(),
             boss: None,
             checkpoint: 0,
@@ -235,6 +254,9 @@ impl Game {
             fire_timer: 0,
             bats: 0,
             key_falls: false,
+            spikes: Vec::new(),
+            bridge: None,
+            walked: 0,
             door_wait: 0,
             rain: 0,
             wind: Rng::new(0x1A11),
@@ -371,14 +393,19 @@ impl Game {
         self.clear_magic();
         self.blocks.clear();
         let stage = self.stage();
-        self.slots = vec![Slot::Armed; stage.map_or(0, |s| s.placements.len())];
+        self.placements = stage.map_or(Vec::new(), |s| s.placements.to_vec());
+        if self.level_index == stage4::LEVEL {
+            self.placements.extend(stage4::placements(&self.rom));
+        }
+        self.slots = vec![Slot::Armed; self.placements.len()];
         let third = self.level_index == stage3::LEVEL;
         self.floor = third.then(|| Floor::new(self.checkpoint));
-        self.walls = if third {
-            stage3::walls(&self.rom)
-        } else {
-            Vec::new()
+        (self.walls, self.spikes) = match self.level_index {
+            stage3::LEVEL => (stage3::walls(&self.rom), Vec::new()),
+            stage4::LEVEL => (stage4::walls(&self.rom), stage4::spikes(&self.rom)),
+            _ => Default::default(),
         };
+        self.bridge = None;
         self.boss = Boss::of_level(self.level_index);
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
@@ -407,6 +434,8 @@ impl Game {
                 };
                 (low, high, stage2::CAMERA_OFFSET)
             }
+            stage4::LEVEL if x < stage4::FOREST_END => (stage4::FOREST_CAMERA, top, 128),
+            stage4::LEVEL if stage4::is_lake(x, self.player.body.px().1) => (0, 0, 128),
             _ => match self.floor.map(|f| f.camera()) {
                 Some(y) => (y, y, 128),
                 None => (0, top, 128),
@@ -415,7 +444,24 @@ impl Game {
     }
 
     fn scroll_x(&self) -> i32 {
-        (self.player.body.px().0 - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W)
+        // The view does not show the door of the fourth stage before its boss dies.
+        let end = if self.shell_stands() {
+            stage4::BOSS_CAMERA
+        } else {
+            self.size.0 - SCREEN_W
+        };
+        (self.player.body.px().0 - SCREEN_W / 2).clamp(0, end)
+    }
+
+    /// Whether there is a shell that is alive.
+    fn shell_stands(&self) -> bool {
+        let shell = self.boss.as_ref().and_then(Boss::shell);
+        shell.is_some_and(|s| s.dead().is_none())
+    }
+
+    /// Frames since the shell of the fourth stage died, if it did.
+    pub fn shell_dead(&self) -> Option<u32> {
+        self.boss.as_ref().and_then(Boss::shell)?.dead()
     }
 
     /// Places the camera on Arthur at once.
@@ -591,6 +637,7 @@ impl Game {
             self.spawn();
         }
         self.step_actors();
+        self.feed_flowers();
         self.step_shots();
         self.strike_with_magic();
         if playing {
@@ -634,12 +681,18 @@ impl Game {
                     rise: 0,
                     carry: 0,
                 }),
-                _ => self
-                    .blocks
-                    .extend(second::block(a).or_else(|| third::block(a))),
+                _ => self.blocks.extend(
+                    second::block(a)
+                        .or_else(|| third::block(a))
+                        .or_else(|| fourth::block(a)),
+                ),
             }
         }
         self.blocks.extend(self.floor.map(|f| f.block()));
+        if self.shell_stands() {
+            self.blocks.extend(stage4::shell());
+        }
+        self.blocks.extend(self.bridge.map(stage4::bridge));
         let (cx, cy) = self.camera;
         self.blocks.extend(self.walls.iter().filter(|b| {
             (cx - 160..cx + SCREEN_W + 160).contains(&((b.left + b.right) / 2))
@@ -676,7 +729,11 @@ impl Game {
         if !was_grounded && was_alive && self.player.grounded() && self.phase == Phase::Play {
             self.events.push(Event::Land);
         }
-        let limit = self.size.0 - 8;
+        let limit = if self.shell_stands() {
+            stage4::SHELL_END
+        } else {
+            self.size.0 - 8
+        };
         self.player.body.x = self.player.body.x.clamp(crate::px(8), crate::px(limit));
         let (x, y) = self.player.body.px();
         if self.level_index == 1 && self.player.alive() {
@@ -698,10 +755,14 @@ impl Game {
         if self.floor.is_some() {
             self.squeeze_player();
         }
+        if self.level_index == stage4::LEVEL {
+            self.slide_player(input);
+        }
         let (x, y) = self.player.body.px();
         let drown_height = match self.level_index {
             1 => stage2::drown_height(x),
             stage3::LEVEL => stage3::drown_height(x),
+            stage4::LEVEL => stage4::drown_height(x),
             _ => DROWN_Y,
         };
         if y < drown_height && self.player.alive() {
@@ -728,6 +789,53 @@ impl Game {
         if self.player.alive() && (crushed || stage3::swallows(x, y)) {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
+        }
+    }
+
+    /// The ice of the fourth stage moves Arthur, its ceilings stop him and its spikes kill him.
+    fn slide_player(&mut self, input: Input) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &self.blocks,
+        };
+        let (x, y) = self.player.body.px();
+        if self.player.grounded() {
+            if stage4::is_ice(x, y) && !self.player.throws() {
+                // He slides too when he crouches.
+                let walks = self.player.body.vx.signum() * input.dir().abs();
+                let foot = y - stage4::ARTHUR_STANDS;
+                self.walked = if self.walked.signum() == walks {
+                    self.walked + walks
+                } else {
+                    walks
+                };
+                let slip = stage4::slide(&terrain, x, foot, self.walked);
+                self.player.body.x += slip;
+            }
+        } else if self.player.body.vy > 0 && terrain.roof(x, y + stage3::HEAD) {
+            self.player.body.vy = 0;
+        }
+        let hurt = self.player.frame(&self.rom).hurt;
+        let pierced = self.spikes.iter().any(|b| {
+            let center = ((b.left + b.right) / 2, (b.bottom + b.top) / 2);
+            let (hw, hh) = ((b.right - b.left) / 2, (b.top - b.bottom) / 2);
+            overlap((x, y), hurt, center, crate::physics::bounds(0, 0, hw, hh))
+        });
+        if pierced && self.player.alive() {
+            self.player.die(&self.rom);
+            self.events.push(Event::Die);
+        }
+    }
+
+    /// Flowers catch Arthur, chew and throw him away.
+    fn feed_flowers(&mut self) {
+        let Some((flower, _)) = self.actors.iter().find(|(a, _)| a.holds().is_some()) else {
+            return;
+        };
+        if flower.bites() {
+            self.hurt_player();
+        } else if let Some(x) = flower.holds() {
+            self.player.catch(x);
         }
     }
 
@@ -781,11 +889,8 @@ impl Game {
 
     /// Creates the fixed objects and enemies that are about to come into view.
     fn place_actors(&mut self) {
-        let Some(stage) = self.stage() else {
-            return;
-        };
         let (cx, cy) = self.camera;
-        for (i, p) in stage.placements.iter().enumerate() {
+        for (i, p) in self.placements.iter().enumerate() {
             let margin = match p.kind {
                 Kind::Bones { .. } => third::BONES_AHEAD,
                 _ => 48,
@@ -795,6 +900,13 @@ impl Game {
             match self.slots[i] {
                 Slot::Armed if near => {
                     self.slots[i] = Slot::Used;
+                    let long = |k: &Kind| *k == Kind::Caterpillar;
+                    if long(&p.kind)
+                        && self.actors.iter().filter(|(a, _)| long(&a.kind)).count()
+                            >= stage4::MOST_CATERPILLARS
+                    {
+                        continue;
+                    }
                     self.actors.push((Actor::new(p.kind, p.x, p.y), Some(i)));
                 }
                 Slot::Used if !near && !self.actors.iter().any(|(_, s)| *s == Some(i)) => {
@@ -815,6 +927,7 @@ impl Game {
         match self.level_index {
             1 => return self.spawn_second(),
             stage3::LEVEL => return self.spawn_third(),
+            stage4::LEVEL => return self.spawn_fourth(),
             _ => {}
         }
         if self.spawn_timer > 0 {
@@ -969,6 +1082,51 @@ impl Game {
         self.actors.push((born, None));
     }
 
+    /// The same for the fourth stage: reapers in the forest, and bugs under the ice.
+    fn spawn_fourth(&mut self) {
+        if self.spawn_timer > 0 {
+            return;
+        }
+        let (x, y) = self.player.body.px();
+        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &[],
+        };
+        let born = if x < stage4::FOREST_END {
+            self.spawn_timer = 200 + self.rng.below(200);
+            if count(|k| matches!(k, Kind::Reaper { .. })) >= 2 {
+                return;
+            }
+            let from = x + [110, 150, 200, -110][self.rng.below(4) as usize];
+            let stone = stage4::TOMBS.iter().any(|r| r.contains(&from));
+            if !stone && !stage4::GRAVES.iter().any(|r| r.contains(&from)) {
+                return;
+            }
+            let Some(ground) = terrain.surface(from, y, 80, 80) else {
+                return;
+            };
+            Actor::new(Kind::Reaper { stone }, from, ground + 18)
+        } else if stage4::BUGS.contains(&y) {
+            self.spawn_timer = 150 + self.rng.below(250);
+            if count(|k| matches!(k, Kind::Hole | Kind::Bug)) >= 2 {
+                return;
+            }
+            let from = x + [70, 130, 180, -70, -130, -180][self.rng.below(6) as usize];
+            let ice = |ground: &i32| stage4::is_ice(from, *ground);
+            let Some(ground) = terrain.surface(from, y, 60, 90).filter(ice) else {
+                self.spawn_timer = 20;
+                return;
+            };
+            let mut hole = Actor::new(Kind::Hole, from, ground + 7);
+            hole.right = x > from;
+            hole
+        } else {
+            return;
+        };
+        self.actors.push((born, None));
+    }
+
     /// Wind and rain. They change nothing in the game.
     fn blow(&mut self) {
         if self.level_index != 0 {
@@ -1027,6 +1185,13 @@ impl Game {
         }
         if let Some(boss) = &mut self.boss {
             boss.step(&mut world);
+            if let Some(shell) = boss.shell() {
+                self.score += shell.points();
+                // The bridge starts under Arthur, who falls to it.
+                if shell.dead() == Some(1) {
+                    self.bridge = Some(self.camera.0 + stage4::BRIDGE_AT);
+                }
+            }
         }
         let spawned = world.spawned;
         self.actors.retain(|(a, _)| !a.remove);
@@ -1236,23 +1401,28 @@ impl Game {
             attacker.connected();
         }
         if touched {
-            let armored = self.player.armor != Armor::None;
-            self.player.hit(&self.rom);
-            if armored {
-                for (i, vx) in [-0x100, 0x100, -0xC0, 0xC0, -0x60, 0x60]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let mut piece =
-                        Actor::new(Kind::ArmorPiece, at.0, at.1 - 10 + i as i32 / 2 * 10);
-                    piece.frame = i as u16;
-                    (piece.body.vx, piece.body.vy) = (vx, 0x2CD);
-                    self.actors.push((piece, None));
-                }
-            }
-            self.events
-                .push(if armored { Event::Hurt } else { Event::Die });
+            self.hurt_player();
         }
+    }
+
+    /// Takes the armor of Arthur, or his life.
+    fn hurt_player(&mut self) {
+        let at = self.player.body.px();
+        let armored = self.player.armor != Armor::None;
+        self.player.hit(&self.rom);
+        if armored {
+            for (i, vx) in [-0x100, 0x100, -0xC0, 0xC0, -0x60, 0x60]
+                .into_iter()
+                .enumerate()
+            {
+                let mut piece = Actor::new(Kind::ArmorPiece, at.0, at.1 - 10 + i as i32 / 2 * 10);
+                piece.frame = i as u16;
+                (piece.body.vx, piece.body.vy) = (vx, 0x2CD);
+                self.actors.push((piece, None));
+            }
+        }
+        self.events
+            .push(if armored { Event::Hurt } else { Event::Die });
     }
 
     fn touch_spell(&mut self, at: (i32, i32), hurt: Bounds) {
@@ -1326,6 +1496,9 @@ impl Game {
         if self.phase == Phase::Title {
             return out;
         }
+        if let Some(from) = self.bridge {
+            boss::bridge(from, &mut out);
+        }
         if let Some(boss) = &self.boss {
             if (boss.position().0 - self.camera.0) < SCREEN_W + 160 {
                 boss.sprites(&mut out);
@@ -1343,6 +1516,10 @@ impl Game {
                     | Kind::Trap { .. }
                     | Kind::Column { .. }
                     | Kind::Slab
+                    | Kind::Face
+                    | Kind::Headstone
+                    | Kind::Orb { .. }
+                    | Kind::Hole
             )
         };
         out.extend(

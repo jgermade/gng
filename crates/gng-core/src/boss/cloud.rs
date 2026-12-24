@@ -18,15 +18,17 @@ const SAFE: u32 = 6;
 /// Where the smoke gathers, ahead of the camera.
 const GATHERS: (i32, i32) = (318, 1688);
 const GATHER_TIME: u32 = 60;
-const SPEED: i32 = 740;
-const RUSH_SPEED: i32 = 512;
-/// Turn in half degrees per frame when it flies around Arthur: a circle of 90 pixels.
-const TURN: i32 = 4;
-const CIRCLE: i32 = 90;
-const PAUSE: u32 = 48;
-/// Frames that it flies around, and frames of a rush.
-const ORBITS: [u32; 3] = [150, 230, 310];
-const RUSH_TIME: u32 = 108;
+/// It is faster sideways, so its circles around Arthur are wider than they are tall.
+const SPEED: (i32, i32) = (768, 512);
+/// Frames that it stops before and after a rush.
+const SHORT_PAUSE: u32 = 18;
+const LONG_PAUSE: u32 = 45;
+/// Shortest flight around Arthur, and how much longer it can be.
+const ORBIT: (u32, u32) = (170, 200);
+/// It waves to the sides from this distance, and up or down when it is closer.
+const FAR: i32 = 80;
+/// Radius of the small loop, and frames that it takes. The large one is twice that.
+const LOOP_TIME: u32 = 157;
 
 /// Smoke around the eye: place and size. Measured: the mean of what each puff does.
 #[derive(Debug, Clone, Copy)]
@@ -74,13 +76,38 @@ enum State {
     Gather,
     /// Around Arthur, for this many frames.
     Orbit(u32),
-    Pause,
-    Rush {
-        up: bool,
-        /// It makes a loop instead of waves.
-        loops: bool,
-    },
+    /// For this many frames. A rush follows the short ones.
+    Pause(u32),
+    Rush(Rush),
     Dying,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rush {
+    /// Up or down, with waves to the sides.
+    Vertical { up: bool },
+    /// To a side, with waves up and down.
+    Sideways { right: bool },
+    /// A loop around a point in the direction of Arthur.
+    Loop { from: i32, large: bool },
+}
+
+impl Rush {
+    fn length(self) -> u32 {
+        match self {
+            Self::Vertical { .. } => 99,
+            Self::Sideways { right: true } => 126,
+            Self::Sideways { right: false } => 147,
+            Self::Loop { large, .. } => LOOP_TIME * (1 + u32::from(large)),
+        }
+    }
+}
+
+/// Heading, in half degrees, closest to a direction.
+fn heading_of(dx: i32, dy: i32) -> i32 {
+    let ahead =
+        |a: &i32| i64::from(sine(a + 180)) * i64::from(dx) + i64::from(sine(*a)) * i64::from(dy);
+    (0..720).step_by(4).max_by_key(ahead).unwrap_or(0)
 }
 
 #[derive(Debug, Clone)]
@@ -89,9 +116,11 @@ pub struct Cloud {
     body: Body,
     time: u32,
     age: u32,
-    /// Direction of its flight in half degrees, and side to which it turns.
+    /// Direction of its flight in half degrees, and side to which a loop turns.
     heading: i32,
     clockwise: bool,
+    /// Side to which it circles, or 0 while it goes straight.
+    turn: i32,
     health: u8,
     safe: u32,
     /// Last positions, latest first.
@@ -107,6 +136,7 @@ impl Cloud {
             age: 0,
             heading: 360,
             clockwise: false,
+            turn: 0,
             health: HEALTH,
             safe: 0,
             path: Vec::new(),
@@ -124,11 +154,11 @@ impl Cloud {
     fn enter(&mut self, state: State) {
         self.state = state;
         self.time = 0;
+        self.turn = 0;
     }
 
-    fn fly(&mut self, speed: i32) {
-        self.body.vx = sine(self.heading + 180) * speed / UNIT;
-        self.body.vy = sine(self.heading) * speed / UNIT;
+    fn fly(&mut self, vx: i32, vy: i32) {
+        (self.body.vx, self.body.vy) = (vx, vy);
         self.body.advance();
         let ends = |r: &std::ops::RangeInclusive<i32>| (px(*r.start()), px(*r.end()));
         let ((left, right), (bottom, top)) = (ends(&ARENA.0), ends(&ARENA.1));
@@ -136,25 +166,61 @@ impl Cloud {
         self.body.y = self.body.y.clamp(bottom, top);
     }
 
-    /// Turns towards the circle around Arthur.
+    /// Goes straight until Arthur is at a side, and then circles towards that side.
     fn circle(&mut self, target: (i32, i32)) {
         let (x, y) = self.body.px();
-        let (dx, dy) = (x - target.0, y - target.1);
-        let distance = (dx * dx + dy * dy).isqrt().max(1);
-        // Along the circle, and in or out to keep the distance.
-        let side = if self.clockwise { 1 } else { -1 };
-        let pull = ((CIRCLE - distance) * 2).clamp(-120, 120);
-        let along = (dy * side * 100 + dx * pull, -dx * side * 100 + dy * pull);
-        let ahead = (
-            sine(self.heading + 180) / 16 * along.0,
-            sine(self.heading) / 16 * along.1,
+        let (dx, dy) = (i64::from(target.0 - x), i64::from(target.1 - y));
+        let (cos, sin) = (
+            i64::from(sine(self.heading + 180)),
+            i64::from(sine(self.heading)),
         );
-        let cross = i64::from(sine(self.heading + 180)) * i64::from(along.1)
-            - i64::from(sine(self.heading)) * i64::from(along.0);
-        let behind = ahead.0.saturating_add(ahead.1) < 0;
-        if cross != 0 || behind {
-            let turn = if cross >= 0 { TURN } else { -TURN };
-            self.heading = (self.heading + turn).rem_euclid(720);
+        if self.turn == 0 && cos * dx + sin * dy <= 0 {
+            self.turn = if cos * dy > sin * dx { 1 } else { -1 };
+        }
+        // 1.25 degrees per frame.
+        let turn = self.turn * (2 + self.time as i32 % 2);
+        self.heading = (self.heading + turn).rem_euclid(720);
+        self.fly(
+            sine(self.heading + 180) * SPEED.0 / UNIT,
+            sine(self.heading) * SPEED.1 / UNIT,
+        );
+    }
+
+    fn choose_rush(&self, w: &mut World) -> Rush {
+        let (x, y) = self.body.px();
+        let (dx, dy) = (w.target.0 - x, w.target.1 - y);
+        if w.rng.below(2) == 0 {
+            // It turns clockwise when Arthur is at its right.
+            let side = if dx > 0 { 180 } else { -180 };
+            Rush::Loop {
+                from: heading_of(dx, dy) + side,
+                large: w.rng.below(5) == 0,
+            }
+        } else if dx.abs() >= FAR {
+            Rush::Sideways { right: dx > 0 }
+        } else {
+            Rush::Vertical { up: dy > 0 }
+        }
+    }
+
+    fn rush(&mut self, rush: Rush) {
+        let time = self.time as i32;
+        let wave = |period: i32, speed: i32| sine(time * 720 / period) * speed / UNIT;
+        match rush {
+            Rush::Vertical { up } => self.fly(wave(66, 768), if up { 440 } else { -440 }),
+            Rush::Sideways { right } => {
+                self.fly(if right { 512 } else { -512 }, -wave(66, 512));
+            }
+            Rush::Loop { from, .. } => {
+                let turn = time * 720 / rush.length() as i32;
+                // The point of the loop is at its right when it goes clockwise.
+                let angle = if self.clockwise {
+                    from - turn
+                } else {
+                    from + turn
+                };
+                self.fly(sine(angle + 180) * 512 / UNIT, sine(angle) * 512 / UNIT);
+            }
         }
     }
 
@@ -177,7 +243,7 @@ impl Cloud {
             }
             State::Gather => {
                 if self.time >= GATHER_TIME {
-                    self.enter(State::Orbit(ORBITS[2]));
+                    self.enter(State::Orbit(240));
                 }
             }
             State::Orbit(length) => {
@@ -185,49 +251,33 @@ impl Cloud {
                     w.events.push(Event::CloudRumbles);
                 }
                 self.circle(w.target);
-                self.fly(SPEED);
                 if self.time >= length {
-                    self.enter(State::Pause);
+                    self.enter(State::Pause(SHORT_PAUSE));
                 }
             }
-            State::Pause => {
-                if self.time >= PAUSE {
-                    // Every other time, it goes around instead.
-                    if w.rng.below(3) == 0 {
-                        self.clockwise = !self.clockwise;
-                        let length = ORBITS[w.rng.below(3) as usize];
-                        self.enter(State::Orbit(length));
+            State::Pause(length) => {
+                if self.time >= length {
+                    let (x, y) = self.body.px();
+                    if length == SHORT_PAUSE {
+                        self.clockwise = w.target.0 > x;
+                        let rush = self.choose_rush(w);
+                        self.enter(State::Rush(rush));
                     } else {
-                        let up = self.body.px().1 < w.target.1;
-                        let loops = w.rng.below(2) == 0;
-                        self.enter(State::Rush { up, loops });
+                        // Around Arthur, in any direction.
+                        let (dx, dy) = (x - w.target.0, y - w.target.1);
+                        let side = if w.rng.below(2) == 0 { 1 } else { -1 };
+                        self.heading = heading_of(-dy * side, dx * side);
+                        self.enter(State::Orbit(ORBIT.0 + w.rng.below(ORBIT.1)));
                     }
                 }
             }
-            State::Rush { up, loops } => {
+            State::Rush(rush) => {
                 if self.time % 30 == 1 {
                     w.events.push(Event::CloudRushes);
                 }
-                let time = self.time as i32;
-                let towards = if w.target.0 > self.body.px().0 { 1 } else { -1 };
-                let vertical = if up { 180 } else { 540 };
-                self.heading = if loops {
-                    // One turn, which begins towards Arthur.
-                    if time == 1 {
-                        self.clockwise = (towards > 0) == up;
-                        vertical
-                    } else {
-                        let side = if self.clockwise { -1 } else { 1 };
-                        self.heading + side * 720 / RUSH_TIME as i32
-                    }
-                } else {
-                    // Waves from one side to the other.
-                    vertical + sine(time * 15) * 110 / UNIT
-                }
-                .rem_euclid(720);
-                self.fly(RUSH_SPEED);
-                if self.time >= RUSH_TIME {
-                    self.enter(State::Pause);
+                self.rush(rush);
+                if self.time >= rush.length() {
+                    self.enter(State::Pause(LONG_PAUSE));
                 }
             }
             State::Dying => {
@@ -241,7 +291,7 @@ impl Cloud {
     /// Puffs that can be touched: position, frame and whether they are large.
     fn puffs(&self) -> impl Iterator<Item = (i32, i32, u16, Size)> + '_ {
         let (x, y) = self.body.px();
-        let rushes = matches!(self.state, State::Rush { .. });
+        let rushes = matches!(self.state, State::Rush(_));
         PUFFS.iter().enumerate().map(move |(i, &(dx, dy, size))| {
             let lag = if rushes { i } else { i / 4 };
             let (px, py) = self.path.get(lag).copied().unwrap_or((x, y));
@@ -388,6 +438,56 @@ mod tests {
             sides[usize::from(x > 4320) + 2 * usize::from(y > 1695)] = true;
         }
         assert_eq!(sides, [true; 4]);
+    }
+
+    /// Runs one rush from a place and gives how far it went.
+    fn rush(rush: Rush, clockwise: bool, bottom: i32) -> (i32, i32) {
+        let mut boss = Cloud::new();
+        boss.body = Body::at(4320, bottom);
+        boss.clockwise = clockwise;
+        boss.enter(State::Rush(rush));
+        for _ in 0..rush.length() {
+            boss.time += 1;
+            boss.rush(rush);
+        }
+        let (x, y) = boss.position();
+        (x - 4320, y - bottom)
+    }
+
+    #[test]
+    fn its_circles_are_as_large_as_in_the_original() {
+        let target = (4320, 1690);
+        let mut boss = Cloud::new();
+        boss.body = Body::at(4351, 1569);
+        boss.heading = 376;
+        let mut places = Vec::new();
+        for time in 0..345 {
+            boss.time = time;
+            boss.circle(target);
+            places.push(boss.position());
+        }
+        let left = places.iter().map(|p| p.0 - target.0).min().unwrap();
+        let right = places.iter().map(|p| p.0 - target.0).max().unwrap();
+        let top = places.iter().map(|p| p.1 - target.1).max().unwrap();
+        // Measured: from -140 to 133, and up to 59.
+        assert!(
+            (left + 140).abs() < 15 && (right - 133).abs() < 15,
+            "{left} {right}"
+        );
+        assert!((top - 59).abs() < 15, "{top}");
+    }
+
+    #[test]
+    fn rushes_go_as_far_as_in_the_original() {
+        let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 8 && (a.1 - b.1).abs() <= 12;
+        let right = rush(Rush::Sideways { right: true }, false, 1660);
+        assert!(near(right, (246, -2)), "{right:?}");
+        let up = rush(Rush::Vertical { up: true }, false, 1578);
+        assert!(near(up, (61, 169)), "{up:?}");
+        for (clockwise, large) in [(true, false), (false, false)] {
+            let end = rush(Rush::Loop { from: 180, large }, clockwise, 1660);
+            assert!(near(end, (0, 0)), "{end:?}");
+        }
     }
 
     #[test]

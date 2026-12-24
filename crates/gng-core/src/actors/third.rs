@@ -9,13 +9,14 @@ use crate::{game::Event, physics::Block, px, sine, Image, Sprite, UNIT};
 pub enum Lick {
     /// The first one. It takes Arthur into a mouth once he has stepped on it.
     Slide,
-    /// Leaves its mouth and crawls through the air until nothing is left.
+    /// Comes out of its mouth when Arthur is near, waits and goes back.
     Worm,
     /// Goes out and in all the time.
     Short,
     Still,
+    /// Goes out and in once Arthur has come near.
     Long,
-    /// Grows when Arthur is on it.
+    /// Grows when Arthur steps on it, and then goes away.
     Last,
 }
 
@@ -59,8 +60,20 @@ const SWORD_SPEED: i32 = 153;
 mod gremlin {
     pub const COMES: u8 = 0;
     pub const HOVERS: u8 = 1;
+    /// Goes down to Arthur and up again.
     pub const DIVES: u8 = 2;
+    /// Goes down from side to side until it leaves the screen.
+    pub const SWINGS: u8 = 3;
+    pub const LEAVES: u8 = 4;
 }
+/// Speed of a gremlin that dives or swings.
+const DIVE_SPEED: i32 = 530;
+/// Frames of a swing to both sides, and its widest angle from the vertical in half degrees.
+const SWING_PERIOD: i32 = 126;
+const SWING_ANGLE: i32 = 134;
+/// Frames that a gremlin hovers before its first stone, and between stones.
+const STONE_WAIT: u32 = 173;
+const STONE_PERIOD: u32 = 192;
 
 const STONE_SPEED: i32 = -512;
 /// Frames that the first tongue waits with Arthur on it, and how fast it slides.
@@ -69,9 +82,19 @@ const SLIDE_SPEED: i32 = 204;
 const SLIDE: (i32, i32) = (1943, 2344);
 /// Surface of a tongue or a bone over its center.
 const TONGUE_TOP: i32 = 3;
-const WORM_PERIOD: u32 = 432;
+/// The worm and its base: Arthur wakes it from here, and it loses its base when the screen does.
+const WORM: (i32, i32) = (2152, 2436);
+const WORM_WAKES: i32 = 2208;
+/// Frame at which the worm starts to go back.
+const WORM_BACK: i32 = 405;
+/// Arthur wakes the long tongue from here.
+const LONG_WAKES: i32 = 3396;
+/// Ends of the last tongue, its speed, and the frame at which it starts to go back.
+const LAST: (i32, i32, i32) = (3616, 3696, 3795);
+const LAST_SPEED: i32 = 307;
+const LAST_BACK: i32 = 115;
 const SHORT_PERIOD: u32 = 216;
-const LONG_PERIOD: u32 = 610;
+const LONG_PERIOD: u32 = 687;
 /// Frames between bones: they come at alternate distances.
 const BONE_GAPS: (u32, u32) = (138, 246);
 /// How far bones go.
@@ -145,6 +168,20 @@ fn along(right: (i32, i32), left: (i32, i32), x: i32) -> (i32, i32) {
     (x, y)
 }
 
+/// Angle of a gremlin that dives, from the vertical in half degrees: to a side, back, and up.
+fn dive_angle(time: i32) -> i32 {
+    match time {
+        ..14 => 0,
+        14..52 => ((time - 14) * 49 / 10).min(170),
+        _ => (170 - (time - 52) * 37 / 10).max(-360),
+    }
+}
+
+fn swing_angle(time: i32) -> i32 {
+    let angle = sine(time * 720 / SWING_PERIOD) * 215 / UNIT;
+    angle.clamp(-SWING_ANGLE, SWING_ANGLE)
+}
+
 impl Actor {
     /// Where a tongue is now, if it can be seen.
     fn reach(&self, lick: Lick) -> Option<Reach> {
@@ -170,48 +207,69 @@ impl Actor {
                 }
             }
             Lick::Worm => {
-                let time = time % WORM_PERIOD as i32;
-                let length = match time {
-                    ..98 => time.min(96),
-                    98..175 => 64,
-                    175..231 => 32,
-                    231..=284 => 0,
+                let full = WORM.1 - WORM.0;
+                let (tail, head, carry) = match self.stage {
+                    1 if time < full => (0, time, 256),
+                    1 if time < WORM_BACK => (0, full, 0),
+                    1 if time < WORM_BACK + full => (0, WORM_BACK + full - time, -256),
+                    // Without its base it goes on until its end.
+                    2 if time < full => (time, (self.age as i32 + time).min(full), 256),
                     _ => return None,
                 };
-                let at = |x| (x, 1640 + (x - 2152) / 10);
-                let head = 2152 + time;
+                let at = |x| (WORM.0 + x, 1640 + x / 10);
                 Reach {
-                    carry: 256,
-                    ..still(at(head - length), at(head), 32)
+                    carry,
+                    ..still(at(tail), at(head), 32)
                 }
             }
             Lick::Short => {
                 // It goes out in 70 frames, stays for a moment and goes back.
-                let length = match time % SHORT_PERIOD as i32 {
-                    t @ 0..90 => (t * 9 / 5).min(126),
-                    t @ 90..152 => 126 - (t - 90) * 2,
+                let (length, carry) = match time % SHORT_PERIOD as i32 {
+                    t @ 0..70 => (t * 9 / 5, 460),
+                    70..90 => (126, 0),
+                    t @ 90..152 => (126 - (t - 90) * 2, -512),
                     _ => return None,
                 };
-                still((2680, 1704), (2680 + length, 1704 - length / 2), 16)
+                Reach {
+                    carry,
+                    ..still((2680, 1704), (2680 + length, 1704 - length / 2), 16)
+                }
             }
             Lick::Still => still((2830, 1656), (3116, 1722), 32),
             Lick::Long => {
-                let length = match time % LONG_PERIOD as i32 {
-                    t @ 0..225 => (t * 8 / 5).min(318),
-                    t @ 225..384 => 318 - (t - 225) * 2,
+                let (length, carry) = match time % LONG_PERIOD as i32 {
+                    _ if self.stage == 0 => return None,
+                    t @ 0..199 => (t * 8 / 5, -410),
+                    199..225 => (318, 0),
+                    t @ 225..384 => (318 - (t - 225) * 2, 512),
                     _ => return None,
                 };
                 let (left, right) = ((3418, 1646), (3736, 1720));
                 Reach {
                     from_right: false,
+                    carry,
                     ..still(along(right, left, right.0 - length), right, 32)
                 }
             }
             Lick::Last => {
-                let more = (self.age as i32).min(60);
+                let longest = LAST.2;
+                let (tip, carry) = if self.stage == 0 {
+                    (LAST.1, 0)
+                } else if time < LAST_BACK {
+                    let tip = LAST.1 + time * LAST_SPEED / 256;
+                    let moves = if tip < longest { LAST_SPEED } else { 0 };
+                    (tip.min(longest), moves)
+                } else {
+                    let back = (time - LAST_BACK) * LAST_SPEED / 256;
+                    (longest - back, -LAST_SPEED)
+                };
+                if tip <= LAST.0 {
+                    return None;
+                }
+                let at = |x| (x, 1608 + (x - LAST.0) / 9);
                 Reach {
-                    from_right: false,
-                    ..still((3621, 1608), (3696 + more, 1616 + more / 10), 30)
+                    carry,
+                    ..still(at(LAST.0), at(tip), 30)
                 }
             }
         })
@@ -269,6 +327,13 @@ impl Actor {
                 self.body.advance();
                 self.remove |= (self.body.px().0 - self.home.0).abs() >= BONE_TRAVEL;
             }
+            // This mouth moves with the long tongue.
+            Kind::Jaws { look: 3 } if self.stage == 0 => {
+                self.time = 0;
+                if w.target.0 >= LONG_WAKES {
+                    self.enter(1);
+                }
+            }
             Kind::Tongue { lick } => {
                 let on_it = self.carries(lick, w.target);
                 match lick {
@@ -283,8 +348,18 @@ impl Actor {
                             self.age += 1;
                         }
                     }
-                    Lick::Last if on_it => self.age = (self.age + 1).min(60),
-                    Lick::Last if !on_it => self.age = self.age.saturating_sub(1),
+                    Lick::Worm => match self.stage {
+                        0 if w.target.0 >= WORM_WAKES => self.enter(1),
+                        1 if w.camera.0 > WORM.0 + 8 => {
+                            if let Some(r) = self.reach(lick) {
+                                self.age = (r.right.0 - WORM.0) as u32;
+                                self.enter(2);
+                            }
+                        }
+                        _ => {}
+                    },
+                    Lick::Long if self.stage == 0 && w.target.0 >= LONG_WAKES => self.enter(1),
+                    Lick::Last if self.stage == 0 && on_it => self.enter(1),
                     Lick::Short if self.time % SHORT_PERIOD == 1 => {
                         w.events.push(Event::TongueSlaps);
                     }
@@ -350,9 +425,10 @@ impl Actor {
         self.frame = first + (time / ticks % u32::from(count)) as u16;
     }
 
-    /// It flies over Arthur, lets its stone fall and sometimes dives.
+    /// It hovers, lets stones fall, and sometimes dives. Others only swing down.
     fn gremlin(&mut self, w: &mut World) {
         let (x, y) = self.body.px();
+        let time = self.time as i32;
         self.frame = [0, 1, 2, 1][(self.time / 5 % 4) as usize];
         match self.stage {
             gremlin::COMES => {
@@ -364,41 +440,68 @@ impl Actor {
             }
             gremlin::HOVERS => {
                 self.age += 1;
-                if self.time >= 40 {
-                    self.home.0 = w.target.0 + w.rng.below(160) as i32 - 80;
-                    self.home.1 = 190 + w.rng.below(60) as i32;
-                    self.enter(gremlin::HOVERS);
+                // It wanders without looking for Arthur.
+                if self.time % 10 == 1 {
+                    let pull = (self.home.1 + w.camera.1 - y).clamp(-20, 20) * 8;
+                    self.body.vx = w.rng.below(400) as i32 - 200;
+                    self.body.vy = w.rng.below(400) as i32 - 200 + pull;
                 }
-                let (dx, dy) = (self.home.0 - x, w.camera.1 + self.home.1 - y);
-                self.body.vx += (dx.signum() * 320 - self.body.vx) / 16;
-                self.body.vy += (dy.signum() * 192 - self.body.vy) / 16;
-                if self.age % 150 == 90 && (w.target.0 - x).abs() < 100 {
-                    if w.rng.below(3) == 0 {
-                        self.right = w.target.0 > x;
-                        self.home.0 = w.target.0;
+                let near = (w.target.0 - x).abs() < 260;
+                let throws =
+                    self.age >= STONE_WAIT && (self.age - STONE_WAIT).is_multiple_of(STONE_PERIOD);
+                if throws && near && w.rng.below(4) > 0 {
+                    w.spawned.push(Actor::new(Kind::Stone, x, y - 14));
+                }
+                if self.age > 400 && self.age.is_multiple_of(40) && w.rng.below(16) == 0 {
+                    if near && w.rng.below(2) == 0 {
+                        self.turns_to(w);
                         self.enter(gremlin::DIVES);
                         w.events.push(Event::GremlinDives);
                     } else {
-                        w.spawned.push(Actor::new(Kind::Stone, x, y - 14));
+                        self.enter(gremlin::LEAVES);
                     }
                 }
             }
-            _ => {
-                // Down in an arc that is lowest where Arthur was, and away.
-                self.frame = 7 + (self.time / 5).min(4) as u16;
-                self.body.vx = self.side() * 384;
-                let deep = w.target.1 - 6;
-                if self.age != 0 {
-                    self.body.vy = -640;
-                    if y <= deep {
-                        self.age = 0;
-                    }
-                } else {
-                    self.body.vy = (self.body.vy + 24).min(640);
+            gremlin::DIVES => {
+                // Down, towards Arthur, and then up at the other side.
+                let angle = dive_angle(time);
+                self.glide(angle);
+                if angle == -360 && y - w.camera.1 >= self.home.1 {
+                    self.enter(gremlin::HOVERS);
                 }
+            }
+            gremlin::SWINGS => {
+                if self.time == 1 {
+                    self.turns_to(w);
+                    w.events.push(Event::GremlinDives);
+                }
+                self.glide(swing_angle(time));
+            }
+            _ => {
+                self.body.vy = 384;
+                self.remove |= y > w.camera.1 + 287;
             }
         }
         self.body.advance();
+    }
+
+    /// `right` is the side of Arthur, and `home.0` keeps it.
+    fn turns_to(&mut self, w: &World) {
+        self.home.0 = if w.target.0 > self.body.px().0 { 1 } else { -1 };
+    }
+
+    /// Flies at an angle from the vertical, in half degrees. Positive is the side in `home.0`.
+    fn glide(&mut self, angle: i32) {
+        self.body.vx = self.home.0 * sine(angle) * DIVE_SPEED / UNIT;
+        self.body.vy = -sine(angle + 180) * DIVE_SPEED / UNIT;
+        self.right = self.body.vx > 0;
+        self.frame = match angle.abs().min(360 - angle.abs()) {
+            ..30 => 7,
+            30..80 => 8,
+            80..124 => 9,
+            124..160 => 10,
+            _ => 11,
+        };
     }
 
     pub(super) fn third_hit(&mut self, w: &mut World) {
@@ -518,6 +621,13 @@ impl Actor {
         gremlin.home.1 = height;
         gremlin
     }
+
+    /// A gremlin that swings down from the top of the screen.
+    pub fn gremlin_that_swings(pot: bool, x: i32, camera_y: i32) -> Self {
+        let mut gremlin = Self::new(Kind::Gremlin { pot }, x, camera_y + 288);
+        gremlin.stage = gremlin::SWINGS;
+        gremlin
+    }
 }
 
 #[cfg(test)]
@@ -527,6 +637,7 @@ mod tests {
     fn tongue(lick: Lick, time: u32) -> Option<Reach> {
         let mut t = Actor::new(Kind::Tongue { lick }, 0, 0);
         t.time = time;
+        t.stage = 1;
         t.reach(lick)
     }
 
@@ -548,12 +659,68 @@ mod tests {
         assert_eq!(length(Lick::Short, 160), None);
         assert_eq!(length(Lick::Long, 210), Some(318));
         assert_eq!(length(Lick::Long, 500), None);
-        // The worm gets shorter as it goes away.
-        let worm: Vec<_> = [40, 97, 120, 200, 280]
-            .map(|t| length(Lick::Worm, t))
-            .into();
-        assert_eq!(worm, [Some(40), Some(96), Some(64), Some(32), Some(0)]);
-        assert_eq!(length(Lick::Worm, 300), None);
+        // They take who stands on them in both directions.
+        let carry = |lick, time| tongue(lick, time).unwrap().carry;
+        assert_eq!([30, 80, 100].map(|t| carry(Lick::Short, t)), [460, 0, -512]);
+        assert_eq!([30, 210, 300].map(|t| carry(Lick::Long, t)), [-410, 0, 512]);
+    }
+
+    #[test]
+    fn gremlins_swing_and_dive_as_in_the_original() {
+        let fly = |angles: &mut dyn Iterator<Item = i32>| {
+            let mut g = Actor::gremlin_that_swings(false, 0, 0);
+            g.home.0 = 1;
+            let path: Vec<_> = angles
+                .map(|angle| {
+                    g.glide(angle);
+                    g.body.advance();
+                    g.body.px()
+                })
+                .collect();
+            path
+        };
+        let swing = fly(&mut (0..126).map(swing_angle));
+        let widest = swing.iter().map(|p| p.0).max().unwrap();
+        let fall = swing[0].1 - swing[125].1;
+        // Measured: 105 pixels wide, and 146 down in a period.
+        assert!(
+            (widest - 105).abs() < 10 && (fall - 146).abs() < 12,
+            "{widest} {fall}"
+        );
+        let dive = fly(&mut (0..220).map(dive_angle));
+        let widest = dive.iter().map(|p| p.0).max().unwrap();
+        let deepest = 288 - dive.iter().map(|p| p.1).min().unwrap();
+        // Measured: 120 to a side, and 203 down.
+        assert!(
+            (widest - 120).abs() < 12 && (deepest - 203).abs() < 15,
+            "{widest} {deepest}"
+        );
+    }
+
+    #[test]
+    fn the_worm_comes_out_once() {
+        let ends = |time| tongue(Lick::Worm, time).map(|r| (r.left.0, r.right.0, r.carry));
+        assert_eq!(ends(100), Some((2152, 2252, 256)));
+        assert_eq!(ends(350), Some((2152, 2436, 0)));
+        assert_eq!(ends(505), Some((2152, 2336, -256)));
+        assert_eq!(ends(690), None);
+        // Without its base it goes on, and gets shorter at the end.
+        let mut t = Actor::new(Kind::Tongue { lick: Lick::Worm }, 0, 0);
+        (t.stage, t.age, t.time) = (2, 180, 60);
+        let r = t.reach(Lick::Worm).unwrap();
+        assert_eq!((r.left.0, r.right.0), (2212, 2392));
+        t.time = 200;
+        let r = t.reach(Lick::Worm).unwrap();
+        assert_eq!((r.left.0, r.right.0), (2352, 2436));
+    }
+
+    #[test]
+    fn the_last_tongue_grows_and_goes_away() {
+        let tip = |time| tongue(Lick::Last, time).map(|r| r.right.0);
+        assert_eq!(tip(40), Some(3743));
+        assert_eq!(tip(100), Some(3795));
+        assert_eq!(tip(200), Some(3694));
+        assert_eq!(tip(300), None);
     }
 
     #[test]

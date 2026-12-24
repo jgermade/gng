@@ -948,8 +948,16 @@ impl Game {
                 return;
             }
             let pot = self.rng.below(5) == 0;
-            let from = x - 60 + self.rng.below(160) as i32;
-            Actor::gremlin_at(pot, from, cy, 190 + self.rng.below(60) as i32)
+            if self.rng.below(4) == 0 {
+                let side = if self.rng.below(2) == 0 { 1 } else { -1 };
+                let from = x + side * (30 + self.rng.below(70) as i32);
+                Actor::gremlin_that_swings(pot, from, cy)
+            } else {
+                // They come from the same places, if the screen shows them.
+                let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
+                let nest = stage3::NESTS[place].clamp(cx + 16, cx + SCREEN_W - 16);
+                Actor::gremlin_at(pot, nest, cy, 190 + self.rng.below(40) as i32)
+            }
         } else if stage3::INSECTS.contains(&x) {
             self.spawn_timer = 300;
             Actor::new(Kind::Insect, cx + SCREEN_W, y)

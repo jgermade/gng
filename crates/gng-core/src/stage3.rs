@@ -160,6 +160,8 @@ pub fn swallows(x: i32, y: i32) -> bool {
         .any(|m| (x - m.0).abs() <= m.2 && (y - m.1).abs() <= m.3)
 }
 
+/// Where most gremlins come from.
+pub const NESTS: [i32; 6] = [32, 168, 224, 256, 256, 266];
 /// Gremlins fly while Arthur is in this part of the tower.
 pub const GREMLINS: std::ops::Range<i32> = 0..620;
 /// Insects cross the bridge of tongues.

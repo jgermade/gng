@@ -216,7 +216,7 @@ fn arthur_keeps_his_things_from_the_first_stage() {
     }
     let score = g.hud().score;
     assert_eq!(g.phase(), Phase::Clear);
-    for _ in 0..240 {
+    while g.phase() != Phase::Ready {
         g.step(Input(0));
     }
     assert_eq!((g.level_index(), g.phase()), (1, Phase::Ready));

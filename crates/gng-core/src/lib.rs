@@ -11,6 +11,7 @@ mod camera;
 mod game;
 mod input;
 mod magic;
+mod map;
 mod physics;
 mod player;
 mod stage;
@@ -22,6 +23,7 @@ mod weapons;
 pub use game::{Event, Game, Hud, Phase};
 pub use input::Input;
 pub use magic::Charge;
+pub use map::View as MapView;
 pub use player::{Armor, Player, Weapon};
 
 /// Visible area in pixels.

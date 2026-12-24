@@ -127,6 +127,11 @@ impl Frame {
         }
     }
 
+    /// Text over the map of the world.
+    pub(crate) fn ready(&mut self, game: &Game) {
+        self.centered(game, 11, "PLAYER ONE READY", BOX);
+    }
+
     /// Points to the door.
     fn arrow(&mut self, game: &Game, col: i32, row: i32) {
         for dy in 0..2 {

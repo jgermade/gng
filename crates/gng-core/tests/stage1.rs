@@ -112,7 +112,7 @@ fn the_stage_can_be_completed() {
     for _ in 0..30 {
         g.step(Input(0));
     }
-    assert_eq!((g.level_index(), g.phase()), (1, Phase::Ready));
+    assert_eq!((g.level_index(), g.phase()), (1, Phase::Map));
     assert_eq!(g.hud().score, score + 5000);
 }
 
@@ -347,4 +347,52 @@ fn the_double_throws_with_arthur() {
         flying.push(count(&game));
     }
     assert_eq!(flying, [1, 2]);
+}
+
+#[test]
+fn the_map_shows_where_arthur_is_after_losing_a_life() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let die = |g: &mut Game| {
+        for _ in 0..12_000 {
+            g.step(Input(0));
+            if g.phase() == Phase::Map {
+                return;
+            }
+        }
+        panic!("still alive");
+    };
+    die(g);
+    // Black, map and black again. It slides to the end of the world.
+    let (mut views, mut songs, mut frames) = (Vec::new(), 0, 0);
+    while g.phase() == Phase::Map {
+        views.extend(g.map_view());
+        songs += g.events().iter().filter(|e| **e == Event::Map).count();
+        frames += 1;
+        g.step(Input(0));
+    }
+    assert_eq!((g.phase(), songs), (Phase::Ready, 1));
+    assert_eq!((frames, views.len()), (275, 235));
+    assert_eq!((views[0].camera.0, views[234].camera.0), (0, 304));
+    let start = views[2].arthur.expect("Arthur is on the map");
+    // Farther on after the checkpoint, and with a button there is no need to wait.
+    while g.phase() != Phase::Play {
+        g.step(Input(0));
+    }
+    g.teleport(2930, 90);
+    die(g);
+    for _ in 0..30 {
+        g.step(Input(0));
+    }
+    let next = g.map_view().and_then(|v| v.arthur).expect("on the map");
+    assert!(next.1 > start.1, "{next:?} {start:?}");
+    g.step(Input(Input::START));
+    assert!(g.map_view().is_some());
+    g.step(Input(Input::FIRE));
+    assert_eq!((g.phase(), g.map_view()), (Phase::Map, None));
+    assert!(g.events().contains(&Event::Blackout));
+    for _ in 0..21 {
+        g.step(Input(0));
+    }
+    assert_eq!(g.phase(), Phase::Ready);
 }

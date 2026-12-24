@@ -151,9 +151,43 @@ impl Frame {
         }
     }
 
+    /// The map of the world, unless the screen is black.
+    fn world_map(&mut self, game: &Game) {
+        let Some(view) = game.map_view() else { return };
+        let (rom, world) = (game.rom(), game.world());
+        self.layer(
+            view.camera,
+            16,
+            &world.front_palettes,
+            |x, y| world.front_tile(x, y),
+            |c, r| rom.tile16_row(c, r),
+        );
+        if let Some((code, x, y)) = view.arthur {
+            let part = Part {
+                x: -8,
+                y: -8,
+                w: 1,
+                h: 1,
+                code,
+                palette: 0,
+                flip_x: false,
+                flip_y: false,
+            };
+            let at = (x - view.camera.0, screen_y(y, view.camera.1));
+            self.part(rom, at.0, at.1, part, false, &world.sprite_palettes);
+        }
+        if view.text {
+            self.ready(game);
+        }
+    }
+
     pub fn draw(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
         self.clear();
+        if game.phase() == Phase::Map {
+            self.world_map(game);
+            return;
+        }
         // The backdrop scrolls at half speed.
         let back = (camera.0 / 2, camera.1 / 2);
         let first_level = game.level_index() == 0;

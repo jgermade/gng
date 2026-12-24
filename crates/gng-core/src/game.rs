@@ -6,6 +6,7 @@ use crate::{
     camera::Height,
     input::Input,
     magic::{Charge, Double, Mirror, Spell},
+    map,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
     stage::{self, Stage},
@@ -31,6 +32,8 @@ const ARTHUR_STANDS: i32 = 26;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Title,
+    /// The map of the world, before going on.
+    Map,
     Ready,
     Play,
     Clear,
@@ -44,6 +47,10 @@ pub enum Event {
     Start,
     /// Arthur appears, at the beginning or after losing a life.
     Appear,
+    /// The screen goes black and the song stops.
+    Blackout,
+    /// The map appears.
+    Map,
     Jump,
     Land,
     Throw,
@@ -111,6 +118,8 @@ fn drops(rom: &Rom, current: Weapon) -> [Weapon; 16] {
 pub struct Game {
     rom: Rom,
     level: Level,
+    /// The map of the world.
+    world: Level,
     level_index: usize,
     phase: Phase,
     /// Frames spent in the current phase.
@@ -156,6 +165,7 @@ impl Game {
     pub fn new(rom: Rom) -> Self {
         let level = Level::load(&rom, 0);
         let size = level.size();
+        let world = Level::load(&rom, map::LEVEL);
         let mut game = Self {
             player: Player::new(
                 stage1::START.0,
@@ -165,6 +175,7 @@ impl Game {
             ),
             rom,
             level,
+            world,
             level_index: 0,
             phase: Phase::Title,
             time: 0,
@@ -205,6 +216,14 @@ impl Game {
     }
     pub fn level(&self) -> &Level {
         &self.level
+    }
+    /// The map of the world, with its colors.
+    pub fn world(&self) -> &Level {
+        &self.world
+    }
+    /// What the map shows now, or nothing if the screen is black.
+    pub fn map_view(&self) -> Option<map::View> {
+        map::view(&self.rom, self.time, self.level_index, self.checkpoint)
     }
     pub fn level_index(&self) -> usize {
         self.level_index
@@ -377,6 +396,7 @@ impl Game {
                     self.enter(Phase::Ready);
                 }
             }
+            Phase::Map => self.show_map(pressed),
             Phase::Ready => {
                 // Let Arthur settle on the ground, without input.
                 self.play(Input::default(), Input::default());
@@ -397,10 +417,27 @@ impl Game {
         }
     }
 
+    fn show_map(&mut self, pressed: Input) {
+        if map::begins(self.time) {
+            self.events.push(Event::Map);
+        }
+        let shown = self.map_view().is_some();
+        if pressed.held(Input::FIRE | Input::JUMP) {
+            self.time = map::skip(self.time);
+        }
+        if shown && (self.map_view().is_none() || map::ends(self.time)) {
+            self.events.push(Event::Blackout);
+        }
+        if map::is_over(self.time) {
+            self.events.push(Event::Appear);
+            self.enter(Phase::Ready);
+        }
+    }
+
     /// With the key in his hand, Arthur celebrates and goes through the door.
     fn leave(&mut self, start: bool) {
-        /// Frames until the next stage appears.
-        const PAUSE: u32 = 22;
+        /// Frames until the map.
+        const PAUSE: u32 = 3;
         self.player.safe = 2;
         let stands = self.stage().map_or(0, |s| s.ending.stands);
         let rests = stands + stage::CHEERS;
@@ -413,8 +450,8 @@ impl Game {
                     let armor = self.player.armor;
                     self.select_level(self.level_index + 1);
                     self.player.wear(&self.rom, armor);
-                    self.events.push(Event::Appear);
-                    self.enter(Phase::Ready);
+                    self.events.push(Event::Blackout);
+                    self.enter(Phase::Map);
                 }
             } else if self.door_wait > 60 && start || self.door_wait > 600 {
                 // The next stage does not exist yet.
@@ -1073,8 +1110,13 @@ impl Game {
                 self.enter(Phase::GameOver);
             } else {
                 self.reset_stage();
-                self.events.push(Event::Appear);
-                self.enter(Phase::Ready);
+                if self.is_exploration() {
+                    self.events.push(Event::Appear);
+                    self.enter(Phase::Ready);
+                } else {
+                    self.events.push(Event::Blackout);
+                    self.enter(Phase::Map);
+                }
             }
             return;
         }

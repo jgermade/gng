@@ -78,6 +78,8 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         // Heard in the original at the same moments.
         Event::Start => 0x4C,
         Event::Appear => songs,
+        Event::Blackout => SILENCE,
+        Event::Map => 0x0A,
         Event::Jump => 0x3D,
         Event::Land => 0x3E,
         Event::Throw => match weapon {

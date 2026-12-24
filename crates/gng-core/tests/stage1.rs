@@ -50,14 +50,6 @@ fn the_stage_can_be_completed() {
     travel(g, Input::UP, |_, y| y >= 250);
     travel(g, Input::RIGHT, |x, _| x >= 4510);
     travel(g, Input::UP, |_, y| y >= 376);
-    travel(g, Input::LEFT, |x, _| x <= 4340);
-    // A chest rises in front of the ladder, down the slope: crouch to hit it. Whatever it
-    // holds, wait until it has passed.
-    for t in 0..700 {
-        g.protect(9);
-        let fire = if t % 20 < 2 { Input::FIRE } else { 0 };
-        g.step(Input(if t < 400 { Input::DOWN | fire } else { 0 }));
-    }
     travel(g, Input::LEFT, |x, _| x <= 4290);
     travel(g, Input::UP, |_, y| y >= 440);
     travel(g, Input::RIGHT, |x, _| x >= 5090);
@@ -212,7 +204,7 @@ fn the_magician_turns_arthur_into_a_duck() {
     };
     // Walk past the first chest, turn, and throw until it breaks and the magician comes out.
     hold(0, 30);
-    hold(Input::RIGHT, 72);
+    hold(Input::RIGHT, 92);
     hold(0, 60);
     hold(Input::LEFT, 2);
     let mut throws = 0;
@@ -251,7 +243,7 @@ fn it_only_pours_in_the_hills() {
     let Some(mut game) = game() else { return };
     for (x, expected) in [(750, false), (3760, true), (2950, false)] {
         game.teleport(x, 110);
-        for _ in 0..300 {
+        for _ in 0..520 {
             game.protect(9);
             game.step(Input(0));
         }
@@ -474,4 +466,104 @@ fn quitting_goes_back_to_the_title() {
     g.quit();
     assert_eq!(g.phase(), Phase::Title);
     assert_eq!(g.level_index(), 0);
+}
+
+/// Where the first chest is.
+fn chest(game: &Game) -> Option<(i32, i32)> {
+    let chest = |s: &gng_core::Sprite| matches!(s.image, gng_core::Image::Table(0x4_86E2, _));
+    game.sprites().into_iter().find(chest).map(|s| (s.x, s.y))
+}
+
+#[test]
+fn chests_rise_when_arthur_crosses_a_point() {
+    // Where he starts, at what height he goes, and the chest that rises.
+    for (x, y, expected) in [
+        (850, 85, Some((790, 95))),
+        // This one rises in front of him.
+        (1370, 95, Some((1488, 94))),
+        // Only from the windmill, not from the ground.
+        (2130, 196, Some((2230, 61))),
+        (2130, 62, None),
+        (3656, 85, Some((3596, 66))),
+        (3752, 290, Some((3872, 215))),
+        (4176, 424, Some((4296, 252))),
+        (4332, 174, Some((4452, 165))),
+    ] {
+        let Some(mut game) = game() else { return };
+        game.teleport(x, y);
+        for step in 0..50 {
+            game.protect(9);
+            game.hang(x + step, y);
+            game.step(Input(0));
+            if let (0..=28, Some(at)) = (step, chest(&game)) {
+                panic!("{at:?} too early, at {}", x + step);
+            }
+        }
+        let near = |(a, b): ((i32, i32), (i32, i32))| a.0 == b.0 && (a.1 - b.1).abs() <= 3;
+        let found = chest(&game);
+        assert_eq!(
+            found.is_some(),
+            expected.is_some(),
+            "from {x},{y}: {found:?}"
+        );
+        assert!(
+            found.zip(expected).is_none_or(near),
+            "{found:?} {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn chests_do_not_rise_behind_who_walks_left() {
+    let Some(mut game) = game() else { return };
+    game.teleport(900, 85);
+    for step in 0..60 {
+        game.protect(9);
+        game.hang(900 - step, 85);
+        game.step(Input(0));
+        assert_eq!(chest(&game), None);
+    }
+}
+
+#[test]
+fn plants_come_out_when_arthur_is_near() {
+    let Some(mut game) = game() else { return };
+    game.teleport(3720, 130);
+    let seen = |game: &Game, table| {
+        let plant = |s: &gng_core::Sprite| {
+            s.x == 3870 && matches!(s.image, gng_core::Image::Table(t, _) if t == table)
+        };
+        game.sprites().iter().any(plant)
+    };
+    let (sprout, plant) = (0x3_5BBA, 0x3_0BF2);
+    let mut wait = |x, frames| {
+        for _ in 0..frames {
+            game.protect(9);
+            game.hang(x, 130);
+            game.step(Input(0));
+        }
+        (seen(&game, sprout), seen(&game, plant))
+    };
+    assert_eq!(wait(3720, 100), (false, false));
+    assert_eq!(wait(3730, 30), (true, false));
+    assert_eq!(wait(3730, 60), (false, true));
+}
+
+#[test]
+fn reapers_do_not_crowd() {
+    let Some(mut game) = game() else { return };
+    let mut most = 0;
+    for x in [200, 720, 1000, 1700, 2200] {
+        game.teleport(x, 100);
+        for _ in 0..1500 {
+            game.protect(9);
+            game.hang(x, 100);
+            game.step(Input(0));
+            // Frames of the living.
+            let reaper =
+                |s: &&gng_core::Sprite| matches!(s.image, gng_core::Image::Table(0x7_0408, 0..=36));
+            most = most.max(game.sprites().iter().filter(reaper).count());
+        }
+    }
+    assert!((2..=5).contains(&most), "{most}");
 }

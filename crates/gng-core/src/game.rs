@@ -26,8 +26,8 @@ const LIVES: u32 = 3;
 /// Points for the first extra life, for the second one, and for each one after that.
 pub const EXTRA_LIVES: [u32; 3] = [30_000, 60_000, 70_000];
 /// Frames under the clouds before the first drops, and before it pours.
-const RAIN_DROPS: u32 = 60;
-const RAIN_POURS: u32 = 240;
+const RAIN_DROPS: u32 = 330;
+const RAIN_POURS: u32 = 500;
 const READY_TIME: u32 = 120;
 /// Below this height Arthur is in the water, or at the bottom of a pit.
 const DROWN_Y: i32 = 22;
@@ -174,6 +174,8 @@ pub struct Game {
     /// Everything with a fixed place in the stage, and what happened to it.
     placements: Vec<crate::stage::Placement>,
     slots: Vec<Slot>,
+    /// Frames until each of the next reapers of the first stage comes.
+    haunts: Vec<u32>,
     boss: Option<Boss>,
     checkpoint: usize,
     clock: u32,
@@ -243,6 +245,7 @@ impl Game {
             floor: None,
             placements: Vec::new(),
             slots: Vec::new(),
+            haunts: Vec::new(),
             boss: None,
             checkpoint: 0,
             clock: 0,
@@ -394,9 +397,12 @@ impl Game {
         self.blocks.clear();
         let stage = self.stage();
         self.placements = stage.map_or(Vec::new(), |s| s.placements.to_vec());
-        if self.level_index == stage4::LEVEL {
-            self.placements.extend(stage4::placements(&self.rom));
+        match self.level_index {
+            0 => self.placements = stage1::placements(&self.rom, &self.level),
+            stage4::LEVEL => self.placements.extend(stage4::placements(&self.rom)),
+            _ => {}
         }
+        self.haunts.clear();
         self.slots = vec![Slot::Armed; self.placements.len()];
         let third = self.level_index == stage3::LEVEL;
         self.floor = third.then(|| Floor::new(self.checkpoint));
@@ -651,7 +657,7 @@ impl Game {
         for (a, _) in &self.actors {
             let (x, y) = a.body.px();
             match a.kind {
-                Kind::Grave => self.blocks.push(Block {
+                Kind::Grave { .. } => self.blocks.push(Block {
                     left: x - 28,
                     right: x + 25,
                     bottom: y - 19,
@@ -930,28 +936,14 @@ impl Game {
             stage4::LEVEL => return self.spawn_fourth(),
             _ => {}
         }
+        self.haunt();
         if self.spawn_timer > 0 {
             return;
         }
         let (x, y) = self.player.body.px();
         let cx = self.camera.0;
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
-        if stage1::REAPERS.contains(&x) {
-            self.spawn_timer = 250 + self.rng.below(230);
-            if count(|k| matches!(k, Kind::Reaper { .. })) < 3 {
-                let rx = x + [96, 144, 216, -96][self.rng.below(4) as usize];
-                let terrain = Terrain {
-                    level: &self.level,
-                    blocks: &[],
-                };
-                if let Some(ground) = terrain.surface(rx, y, 80, 60) {
-                    if rx > 16 {
-                        let kind = Kind::Reaper { stone: false };
-                        self.actors.push((Actor::new(kind, rx, ground + 18), None));
-                    }
-                }
-            }
-        } else if stage1::NINJAS.contains(&x) {
+        if stage1::NINJAS.contains(&x) {
             self.spawn_timer = 120;
             let (y, path) = match self.rng.below(4) {
                 0 => (66 + 38 * self.rng.below(2) as i32, Path::Straight),
@@ -986,6 +978,65 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// There are always two reapers after Arthur in the first stage. Tombs let more out.
+    fn haunt(&mut self) {
+        /// Frames between reapers of the same tomb, and how many stop it.
+        const TOMB_PERIOD: u32 = 242;
+        const CROWD: usize = 3;
+        /// Tombs do nothing when Arthur is this near.
+        const TOO_NEAR: i32 = 60;
+        /// Where reapers rise around Arthur, and where they come walking.
+        const RISES: [i32; 4] = [96, 144, 192, -144];
+        const COMES: i32 = 216;
+        let (x, y) = self.player.body.px();
+        let reaper = |a: &Actor| matches!(a.kind, Kind::Reaper { .. } | Kind::Lurker { .. });
+        let mut alive = self.actors.iter().filter(|(a, _)| reaper(a)).count();
+        let mut born = Vec::new();
+        for (tomb, _) in &self.actors {
+            let Kind::Tomb { wait } = tomb.kind else {
+                continue;
+            };
+            let at = tomb.body.px();
+            if tomb.time % TOMB_PERIOD == 8 && alive < CROWD && (at.0 - x).abs() > TOO_NEAR {
+                alive += 1;
+                let lurker = Kind::Lurker { stone: true, wait };
+                born.push(Actor::new(lurker, at.0, at.1));
+            }
+        }
+        if !stage1::REAPERS.contains(&x) {
+            self.haunts.clear();
+        } else if alive + self.haunts.len() < 2 {
+            let pause = 3 + self.rng.below(26);
+            let wait = [46, 66, 81, 94][self.rng.below(4) as usize];
+            self.haunts.push(pause + wait);
+        }
+        for i in (0..self.haunts.len()).rev() {
+            self.haunts[i] -= 1;
+            if self.haunts[i] > 0 {
+                continue;
+            }
+            self.haunts.remove(i);
+            let walks = self.rng.below(2) == 0;
+            let side = if walks {
+                COMES
+            } else {
+                RISES[self.rng.below(4) as usize]
+            };
+            let terrain = Terrain {
+                level: &self.level,
+                blocks: &[],
+            };
+            let from = x + side;
+            let ground = terrain.surface(from, y, 80, 100).filter(|_| from > 16);
+            if let Some(ground) = ground {
+                let mut reaper = Actor::new(Kind::Reaper { stone: false }, from, ground + 18);
+                reaper.stage = u8::from(walks);
+                born.push(reaper);
+            }
+        }
+        self.actors.extend(born.into_iter().map(|a| (a, None)));
     }
 
     /// The same for the second stage.
@@ -1139,7 +1190,8 @@ impl Game {
         } else {
             0
         };
-        if self.rain > RAIN_DROPS && self.wind.below(28) == 0 {
+        let pause = if self.pours() { 7 } else { 28 };
+        if self.rain > RAIN_DROPS && self.wind.below(pause) == 0 {
             let look = [0, 1, 3][self.wind.below(3) as usize];
             let at = cx + 60 + self.wind.below(400) as i32;
             self.actors
@@ -1507,7 +1559,7 @@ impl Game {
         let scenery = |k: Kind| {
             matches!(
                 k,
-                Kind::Grave
+                Kind::Grave { .. }
                     | Kind::Plank
                     | Kind::Blade { .. }
                     | Kind::Chest
@@ -1579,6 +1631,12 @@ impl Game {
     #[doc(hidden)]
     pub fn dress(&mut self, armor: Armor) {
         self.player.wear(&self.rom, armor);
+    }
+
+    /// Holds Arthur in a place without changing anything else, for tests.
+    #[doc(hidden)]
+    pub fn hang(&mut self, x: i32, y: i32) {
+        self.player = Player::new(x, y, self.player.armor, self.player.weapon);
     }
 
     /// Moves Arthur, for tests and debugging.

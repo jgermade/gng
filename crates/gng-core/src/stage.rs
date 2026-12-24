@@ -70,7 +70,8 @@ pub fn objects(rom: &Rom, list: std::ops::Range<u32>) -> impl Iterator<Item = Ob
     let mut group = list.start;
     while group < list.end {
         let entries = group + 4;
-        let count = u32::from(rom.u16(group + 2)) + 1;
+        // Empty groups have the highest number.
+        let count = u32::from(rom.u16(group + 2).wrapping_add(1));
         for entry in (0..count).map(|i| entries + 10 * i) {
             let word = |i: u32| rom.u16(entry + 2 * i);
             found.push(Object {

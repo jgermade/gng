@@ -20,6 +20,9 @@ pub mod table {
     pub const GRAVE: u32 = 0x3_6FBA;
     pub const REAPER: u32 = 0x7_0408;
     pub const VULTURE: u32 = 0x2_9922;
+    pub const SPROUT: u32 = 0x3_5BBA;
+    pub const RUBBLE: u32 = 0x2_34F0;
+    pub const DUST: u32 = 0x2_3670;
     pub const FIRE: u32 = 0x3_0BF2;
     pub const SKULL: u32 = 0x2_7672;
     pub const BLADE: u32 = 0x1_D7D8;
@@ -123,10 +126,34 @@ pub struct Flight {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    Grave,
+    Grave {
+        look: u8,
+    },
     Reaper {
         /// Breaks through the stone of high places instead of rising from the grass.
         stone: bool,
+    },
+    /// A reaper that waits this many frames before it comes out: of the stone of high places, or
+    /// from behind a tree, where it peeks out first.
+    Lurker {
+        stone: bool,
+        wait: u32,
+    },
+    /// Invisible. Stones like this one let another reaper out from time to time.
+    Tomb {
+        wait: u32,
+    },
+    /// Invisible. When Arthur goes over it to the right, a chest rises this far from it.
+    Bait {
+        shift: i32,
+        /// How far below to look for the ground of the chest.
+        under: i32,
+        /// Arthur must be at its height.
+        low: bool,
+    },
+    /// Falls off the first guardian when it wakes up: stones, or dust.
+    Crumb {
+        dust: bool,
     },
     /// Carried by some reapers.
     Pot,
@@ -136,6 +163,8 @@ pub enum Kind {
     Spell,
     Vulture,
     Fire,
+    /// A plant that comes out of the ground when Arthur is near.
+    Sprout,
     Skull,
     Blade {
         large: bool,
@@ -367,6 +396,17 @@ const REAPER_BREAK_OUT: [(u16, u32); 7] = [
     (18, 13),
     (26, 14),
 ];
+/// Behind a tree: it peeks out, once or twice, and comes out.
+const REAPER_PEEK: [(u16, u32); 8] = [
+    (29, 9),
+    (28, 9),
+    (33, 9),
+    (30, 13),
+    (32, 13),
+    (30, 13),
+    (32, 14),
+    (22, 10),
+];
 const REAPER_SWIPE: [(u16, u32); 5] = [(3, 3), (5, 3), (4, 3), (2, 5), (1, 5)];
 const REAPER_SINK: [(u16, u32); 7] = [
     (6, 9),
@@ -377,6 +417,8 @@ const REAPER_SINK: [(u16, u32); 7] = [
     (14, 13),
     (11, 13),
 ];
+/// Height of the center of a chest over the ground.
+const CHEST_STANDS: i32 = 16;
 /// Reapers can be hit once they are this far out of the ground, or until this far into it.
 const REAPER_OUT: usize = 4;
 const REAPER_IN: usize = 3;
@@ -417,7 +459,7 @@ fn at_time(steps: &[(u16, u32)], mut time: u32) -> Option<usize> {
 impl Actor {
     pub fn new(kind: Kind, x: i32, y: i32) -> Self {
         let health = match kind {
-            Kind::Ninja(_) | Kind::Reaper { .. } | Kind::Magician => 1,
+            Kind::Ninja(_) | Kind::Reaper { .. } | Kind::Lurker { .. } | Kind::Magician => 1,
             Kind::Vulture | Kind::Fire => 2,
             Kind::Chest => 3,
             Kind::Pigman => 6,
@@ -427,6 +469,7 @@ impl Actor {
         };
         let frame = match kind {
             Kind::Effect { first, .. } => first,
+            Kind::Grave { look } => look.into(),
             _ => 0,
         };
         Self {
@@ -478,7 +521,7 @@ impl Actor {
     /// Index of its contact boxes in the ROM.
     fn boxes(&self) -> Option<u32> {
         Some(match self.kind {
-            Kind::Reaper { stone: false } => 0,
+            Kind::Reaper { stone: false } | Kind::Lurker { .. } => 0,
             Kind::Reaper { stone: true } if self.stage == 0 => 3,
             Kind::Reaper { stone: true } => 0,
             Kind::Vulture => 5,
@@ -513,6 +556,7 @@ impl Actor {
     pub fn harm(&self, rom: &Rom) -> Option<Bounds> {
         let harmless = match self.kind {
             Kind::Reaper { .. } => self.stage != 1,
+            Kind::Lurker { .. } => true,
             Kind::Fire | Kind::Chest | Kind::Key => true,
             Kind::Pigman => self.stage == pig::HIT,
             Kind::Fireball { .. } => return Some(bounds(0, 0, 6, 6)),
@@ -527,7 +571,7 @@ impl Actor {
     /// Box that Arthur's weapons can hit, if any.
     pub fn target(&self, rom: &Rom) -> Option<Bounds> {
         let untouchable = match self.kind {
-            Kind::Grave => return Some(bounds(-2, -7, 22, 11)),
+            Kind::Grave { .. } => return Some(bounds(-2, -7, 22, 11)),
             Kind::Headstone => return Some(bounds(0, 8, 14, 24)),
             Kind::Ball { .. } => true,
             Kind::Pillar => return Some(bounds(0, 8, 14, 24)),
@@ -549,6 +593,8 @@ impl Actor {
                 3 => at_time(&REAPER_SINK, self.time).is_some_and(|i| i >= REAPER_IN),
                 _ => false,
             },
+            // Once its body can be seen.
+            Kind::Lurker { wait, .. } => self.time < wait + 27,
             Kind::Skull => true,
             Kind::Pigman => self.stage == pig::HIT,
             _ => false,
@@ -621,7 +667,7 @@ impl Actor {
 
     pub fn score(&self) -> u32 {
         match self.kind {
-            Kind::Reaper { .. } | Kind::Vulture => 100,
+            Kind::Reaper { .. } | Kind::Lurker { .. } | Kind::Vulture => 100,
             Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
             _ => second::score(self.kind)
@@ -682,7 +728,7 @@ impl Actor {
             effect
         };
         match self.kind {
-            Kind::Reaper { .. } => {
+            Kind::Reaper { .. } | Kind::Lurker { .. } => {
                 w.spawned.push(effect(table::REAPER, 37, 42, 4));
                 if let Some((x, y)) = self.pot_position() {
                     let away = if self.right { 256 } else { -256 };
@@ -733,10 +779,15 @@ impl Actor {
         let (x, y) = self.body.px();
         let (dx, dy) = (w.target.0 - x, w.target.1 - y);
         match self.kind {
-            Kind::Grave => {}
+            Kind::Grave { .. } => {}
             Kind::Reaper { stone } => self.reaper(w, stone, dx),
+            Kind::Lurker { stone, wait } => self.lurk(w, stone, wait),
+            Kind::Tomb { .. } => {}
+            Kind::Bait { shift, under, low } => self.bait(w, (shift, under), low),
+            Kind::Crumb { dust } => self.crumble(dust),
             Kind::Vulture => self.vulture(w, dx),
             Kind::Fire => self.fire(w, dx),
+            Kind::Sprout => self.sprout(w, dx),
             Kind::Skull => {
                 // Gravity 25/256 px per frame squared, slowing down sideways.
                 self.body.vy -= 25;
@@ -793,11 +844,7 @@ impl Actor {
                 if self.stage == 0 {
                     // Rises from the ground once Arthur has gone past it.
                     if (80..200).contains(&dx) {
-                        w.events.push(Event::ChestRise);
-                        // What it holds depends on how many came before.
-                        self.age = *w.chests;
-                        *w.chests += 1;
-                        self.enter(1);
+                        self.show_chest(w);
                     }
                 } else {
                     self.frame = (self.time / 6).min(5) as u16 + u16::from(self.health == 1);
@@ -903,6 +950,120 @@ impl Actor {
                 Some(i) => self.frame = REAPER_SINK[i].0,
                 None => self.remove = true,
             },
+        }
+    }
+
+    fn lurk(&mut self, w: &mut World, stone: bool, wait: u32) {
+        let Some(time) = self.time.checked_sub(wait) else {
+            // This frame of the table is empty.
+            self.frame = 35;
+            return;
+        };
+        self.face(w.target.0);
+        if stone {
+            self.kind = Kind::Reaper { stone };
+            self.enter(0);
+            self.reaper(w, stone, 0);
+            return;
+        }
+        if time == 1 {
+            self.pot = w.rng.below(4) == 0;
+            // Half of them peek only once.
+            self.part = w.rng.below(2) as usize;
+        }
+        // The second time is left out.
+        const ONCE: usize = 4;
+        let skipped = self.part as u32 * 26;
+        let end = REAPER_PEEK[..ONCE].iter().map(|p| p.1).sum::<u32>();
+        let time = if time > end { time + skipped } else { time };
+        match at_time(&REAPER_PEEK, time) {
+            Some(i) => self.frame = REAPER_PEEK[i].0,
+            None => {
+                self.kind = Kind::Reaper { stone };
+                self.part = 0;
+                self.enter(1);
+            }
+        }
+    }
+
+    fn sprout(&mut self, w: &mut World, dx: i32) {
+        const NEAR: i32 = 143;
+        /// Frames until the plant can be seen, over what it comes from.
+        const PLANT: u32 = 45;
+        const RISE: i32 = 8;
+        if self.stage == 0 {
+            if dx.abs() <= NEAR {
+                self.enter(1);
+            }
+            return;
+        }
+        self.frame = (self.time / 15) as u16;
+        if self.time >= PLANT {
+            let rest = Kind::Effect {
+                table: table::SPROUT,
+                first: 3,
+                last: 4,
+                ticks: 15,
+            };
+            let (x, y) = self.body.px();
+            w.spawned.push(Self::new(rest, x, y));
+            self.kind = Kind::Fire;
+            self.health = 2;
+            self.body = Body::at(x, y + RISE);
+            self.home = (x, y + RISE);
+            self.enter(0);
+        }
+    }
+
+    fn show_chest(&mut self, w: &mut World) {
+        w.events.push(Event::ChestRise);
+        // What it holds depends on how many came before.
+        self.age = *w.chests;
+        *w.chests += 1;
+        self.enter(1);
+    }
+
+    fn bait(&mut self, w: &mut World, (shift, under): (i32, i32), low: bool) {
+        /// Half of its width.
+        const REACH: i32 = 10;
+        let (x, y) = self.body.px();
+        let heights = if low { -16..=32 } else { -40..=56 };
+        if (w.target.0 - x).abs() <= REACH {
+            // Arthur is on it: `stage` remembers it until he leaves.
+            self.stage = u8::from(heights.contains(&(w.target.1 - y)));
+        } else if self.stage == 1 && w.target.0 < x {
+            self.stage = 0;
+        } else if self.stage == 1 {
+            let (x, y) = (x + shift, y - under);
+            // It rests on the highest side of the slope.
+            let sides = [-14, 0, 14].into_iter();
+            let ground = sides
+                .filter_map(|dx| w.terrain.surface(x + dx, y, 16, 200))
+                .max()
+                .unwrap_or(y);
+            self.kind = Kind::Chest;
+            self.health = 3;
+            self.body = Body::at(x, ground + CHEST_STANDS);
+            self.show_chest(w);
+        }
+    }
+
+    fn crumble(&mut self, dust: bool) {
+        self.body.vy -= if dust { 34 } else { 70 };
+        self.body.advance();
+        if dust {
+            const FRAMES: [u16; 6] = [5, 5, 1, 2, 3, 4];
+            // It blinks.
+            let step = (self.time - 1) / 8;
+            self.frame = if (self.time - 1) % 8 < 5 {
+                FRAMES[step.min(5) as usize]
+            } else {
+                0
+            };
+            self.remove |= self.time > 42;
+        } else {
+            self.frame = (2 + (self.time - 1) / 11).min(4) as u16;
+            self.remove |= self.time > 33;
         }
     }
 
@@ -1290,10 +1451,15 @@ impl Actor {
 
     pub fn sprite(&self) -> Option<Sprite> {
         let table = match self.kind {
-            Kind::Grave => table::GRAVE,
-            Kind::Reaper { .. } => table::REAPER,
+            Kind::Grave { .. } => table::GRAVE,
+            Kind::Reaper { .. } | Kind::Lurker { .. } => table::REAPER,
+            Kind::Crumb { dust: false } => table::RUBBLE,
+            Kind::Crumb { dust: true } => table::DUST,
+            Kind::Tomb { .. } | Kind::Bait { .. } => return None,
             Kind::Vulture => table::VULTURE,
             Kind::Fire => table::FIRE,
+            Kind::Sprout if self.stage == 0 => return None,
+            Kind::Sprout => table::SPROUT,
             Kind::Skull => table::SKULL,
             Kind::Blade { .. } => table::BLADE,
             Kind::Plank => table::PLANK,

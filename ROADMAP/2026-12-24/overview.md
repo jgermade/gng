@@ -29,8 +29,8 @@ player. Out for now: two alternating players, service menus, other regional sets
 
 ### Gaps of stage 1 (milestone 5)
 
-- Frequency and position of the enemies that appear at random are approximate.
-- Some details are imitated; the list is in the record 2026-12-24.engine-port.
+- Its objects come from the ROM and its reapers follow measured rules since the record
+  2026-12-24.stage-1-corrections, which also lists what is still approximate.
 - Difficulty and feel need the owner's review.
 
 ## Schedule

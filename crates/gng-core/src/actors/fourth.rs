@@ -594,7 +594,7 @@ impl Actor {
                     })
                 })
                 .collect(),
-            _ => Vec::new(),
+            _ => self.fifth_pieces(),
         }
     }
 
@@ -602,7 +602,13 @@ impl Actor {
     pub(super) fn has_pieces(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Caterpillar | Kind::Moray { .. } | Kind::Bug
+            Kind::Caterpillar
+                | Kind::Moray { .. }
+                | Kind::Bug
+                | Kind::Dragon
+                | Kind::Demon
+                | Kind::Titan { .. }
+                | Kind::Fog
         )
     }
 
@@ -628,7 +634,8 @@ impl Actor {
             }
             p.overlaps(rom, |b| b.weapon, at, weapon)
         };
-        let Some(part) = pieces.iter().position(struck) else {
+        let part = (0..pieces.len()).find(|&i| !self.is_airy(i) && struck(&pieces[i]));
+        let Some(part) = part else {
             return false;
         };
         // Bugs are protected from behind.
@@ -653,13 +660,15 @@ impl Actor {
             Kind::Caterpillar => (table::CATERPILLAR, 16),
             Kind::Bug => (table::BUG, 14),
             Kind::Moray { .. } => (table::MORAY, 9),
+            Kind::Dragon => (table::SPARK, 2),
             _ => return,
         };
+        let last = if table == table::SPARK { 4 } else { first + 5 };
         for piece in self.pieces().iter().step_by(2) {
             let fire = Kind::Effect {
                 table,
                 first,
-                last: first + 5,
+                last,
                 ticks: 5,
             };
             w.spawned.push(Actor::new(fire, piece.x, piece.y));

@@ -93,6 +93,7 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         0 => 0x0C,
         1 => 0x0E,
         5 => 0x12,
+        7 => 0x14,
         _ => 0x10,
     };
     match event {
@@ -152,6 +153,10 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::FlowerCloses => 0x7A,
         Event::LouseHatches => 0x7E,
         Event::WormComes => 0x2A,
+        Event::DragonComes => 0x20,
+        Event::FlailFlies => 0x21,
+        Event::DemonBreathes => 0x60,
+        Event::MaggotFalls => 0x25,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
         Event::BossHit => 0x67,

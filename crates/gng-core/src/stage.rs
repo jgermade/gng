@@ -3,7 +3,7 @@
 use crate::{
     actors::Kind,
     physics::{Block, Terrain},
-    stage1, stage2, stage3, stage4,
+    stage1, stage2, stage3, stage4, stage5,
 };
 use gng_rom::Rom;
 
@@ -47,7 +47,7 @@ pub const CHEERS: u32 = 120;
 pub const LEAVES: u32 = 48;
 
 /// Levels of the implemented stages, in the order of the game.
-pub const ORDER: [usize; 4] = [0, 1, 3, 5];
+pub const ORDER: [usize; 5] = [0, 1, 3, 5, 7];
 
 /// The stage of a level, if it is implemented.
 pub fn of_level(index: usize) -> Option<&'static Stage> {
@@ -56,6 +56,7 @@ pub fn of_level(index: usize) -> Option<&'static Stage> {
         1 => Some(&stage2::STAGE),
         stage3::LEVEL => Some(&stage3::STAGE),
         stage4::LEVEL => Some(&stage4::STAGE),
+        stage5::LEVEL => Some(&stage5::STAGE),
         _ => None,
     }
 }

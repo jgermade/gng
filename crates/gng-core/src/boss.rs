@@ -1,12 +1,14 @@
 //! The guardians at the end of each stage.
 
 mod cloud;
+mod fly;
 mod lion;
 mod shell;
 mod shielder;
 
 use crate::{actors::World, Sprite};
 use cloud::Cloud;
+use fly::Fly;
 use gng_rom::sprite::Bounds;
 use lion::Lion;
 use shell::Shell;
@@ -20,6 +22,7 @@ pub enum Boss {
     Lion(Lion),
     Cloud(Cloud),
     Shell(Shell),
+    Fly(Fly),
 }
 
 impl Boss {
@@ -30,6 +33,7 @@ impl Boss {
             1 => Some(Self::Lion(Lion::new())),
             3 => Some(Self::Cloud(Cloud::new())),
             crate::stage4::LEVEL => Some(Self::Shell(Shell::new())),
+            crate::stage5::LEVEL => Some(Self::Fly(Fly::new())),
             _ => None,
         }
     }
@@ -40,6 +44,7 @@ impl Boss {
             Self::Lion(b) => b.step(w),
             Self::Cloud(b) => b.step(w),
             Self::Shell(b) => b.step(w),
+            Self::Fly(b) => b.step(w),
         }
     }
 
@@ -50,6 +55,7 @@ impl Boss {
             Self::Lion(b) => b.defeated(),
             Self::Cloud(b) => b.defeated(),
             Self::Shell(b) => b.defeated(),
+            Self::Fly(b) => b.defeated(),
         }
     }
 
@@ -59,6 +65,7 @@ impl Boss {
             Self::Lion(b) => b.position(),
             Self::Cloud(b) => b.position(),
             Self::Shell(b) => b.position(),
+            Self::Fly(b) => b.position(),
         }
     }
 
@@ -69,6 +76,7 @@ impl Boss {
             Self::Lion(b) => b.struck(at, shot, power),
             Self::Cloud(b) => b.struck(at, shot, power),
             Self::Shell(b) => b.struck(at, shot, power),
+            Self::Fly(b) => b.struck(at, shot, power),
         }
     }
 
@@ -78,6 +86,7 @@ impl Boss {
             Self::Lion(b) => b.harms(at, hurt),
             Self::Cloud(b) => b.harms(at, hurt),
             Self::Shell(b) => b.harms(at, hurt),
+            Self::Fly(b) => b.harms(at, hurt),
         }
     }
 
@@ -95,6 +104,7 @@ impl Boss {
             Self::Lion(b) => b.sprites(out),
             Self::Cloud(b) => b.sprites(out),
             Self::Shell(b) => b.sprites(out),
+            Self::Fly(b) => b.sprites(out),
         }
     }
 }

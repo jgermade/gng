@@ -14,7 +14,7 @@ use crate::{
     stage1,
     stage2::{self, Sand},
     stage3::{self, Floor},
-    stage4,
+    stage4, stage5,
     tentacle::Tentacle,
     weapons::Shot,
     Image, Rng, Sprite, SCREEN_W,
@@ -112,6 +112,10 @@ pub enum Event {
     FlowerCloses,
     LouseHatches,
     WormComes,
+    DragonComes,
+    FlailFlies,
+    DemonBreathes,
+    MaggotFalls,
     Clear,
     GameOver,
 }
@@ -402,6 +406,7 @@ impl Game {
             stage4::LEVEL => self
                 .placements
                 .extend(stage4::placements(&self.rom, &self.level)),
+            stage5::LEVEL => self.placements = stage5::placements(&self.rom, &self.level),
             _ => {}
         }
         self.haunts.clear();
@@ -411,6 +416,7 @@ impl Game {
         (self.walls, self.spikes) = match self.level_index {
             stage3::LEVEL => (stage3::walls(&self.rom), Vec::new()),
             stage4::LEVEL => (stage4::walls(&self.rom), stage4::spikes(&self.rom)),
+            stage5::LEVEL => (stage5::walls(&self.rom), Vec::new()),
             _ => Default::default(),
         };
         self.bridge = None;
@@ -442,6 +448,7 @@ impl Game {
                 };
                 (low, high, stage2::CAMERA_OFFSET)
             }
+            stage5::LEVEL => (0, top + stage5::CAMERA_OVER, 128),
             stage4::LEVEL if x < stage4::FOREST_END => (stage4::FOREST_CAMERA, top, 128),
             stage4::LEVEL if stage4::is_lake(x, self.player.body.px().1) => (0, 0, 128),
             _ => match self.floor.map(|f| f.camera()) {
@@ -455,6 +462,8 @@ impl Game {
         // The view does not show the door of the fourth stage before its boss dies.
         let end = if self.shell_stands() {
             stage4::BOSS_CAMERA
+        } else if self.level_index == stage5::LEVEL {
+            stage5::CAMERA_END
         } else {
             self.size.0 - SCREEN_W
         };
@@ -744,6 +753,11 @@ impl Game {
         };
         self.player.body.x = self.player.body.x.clamp(crate::px(8), crate::px(limit));
         let (x, y) = self.player.body.px();
+        // A demon stops him, even if he jumps over it.
+        let bars = self.actors.iter().filter_map(|(a, _)| a.bars_way());
+        if let Some(bar) = bars.filter(|bar| (1..64).contains(&(x - bar))).min() {
+            self.player.body.x = crate::px(bar);
+        }
         if self.level_index == 1 && self.player.alive() {
             let floor = self.level.front_tile(x, y - ARTHUR_STANDS - 2);
             match stage2::sand(x, y, floor.palette()) {
@@ -936,6 +950,7 @@ impl Game {
             1 => return self.spawn_second(),
             stage3::LEVEL => return self.spawn_third(),
             stage4::LEVEL => return self.spawn_fourth(),
+            stage5::LEVEL => return self.spawn_fifth(),
             _ => {}
         }
         self.haunt();
@@ -1119,12 +1134,12 @@ impl Game {
             if self.rng.below(4) == 0 {
                 let side = if self.rng.below(2) == 0 { 1 } else { -1 };
                 let from = x + side * (30 + self.rng.below(70) as i32);
-                Actor::gremlin_that_swings(pot, from, cy)
+                Actor::gremlin_that_swings(pot, false, from, cy)
             } else {
                 // They come from the same places, if the screen shows them.
                 let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
                 let nest = stage3::NESTS[place].clamp(cx + 16, cx + SCREEN_W - 16);
-                Actor::gremlin_at(pot, nest, cy, 190 + self.rng.below(40) as i32)
+                Actor::gremlin_at(pot, false, nest, cy, 190 + self.rng.below(40) as i32)
             }
         } else if stage3::INSECTS.contains(&x) {
             self.spawn_timer = 300;
@@ -1176,6 +1191,51 @@ impl Game {
             hole
         } else {
             return;
+        };
+        self.actors.push((born, None));
+    }
+
+    /// The same for the fifth stage: dragons, the balls of the skulls, and imps.
+    fn spawn_fifth(&mut self) {
+        let (x, y) = self.player.body.px();
+        let (cx, cy) = self.camera;
+        if stage5::is_gauntlet(x, y) && self.time.is_multiple_of(stage5::VOLLEY_PERIOD) {
+            let volley = (self.time / stage5::VOLLEY_PERIOD) as usize % stage5::VOLLEYS.len();
+            for &(y, right) in stage5::VOLLEYS[volley] {
+                let flail = Actor::new(Kind::Flail { right }, stage5::skull(y, right), y);
+                self.actors.push((flail, None));
+            }
+        }
+        if self.spawn_timer > 0 {
+            return;
+        }
+        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
+        let born = if stage5::has_imps(x, y) {
+            self.spawn_timer = 90 + self.rng.below(120);
+            if count(|k| matches!(k, Kind::Gremlin { .. })) >= stage5::MOST_IMPS {
+                return;
+            }
+            let from = x + [-130, -50, 70, 130][self.rng.below(4) as usize];
+            Actor::gremlin_at(false, true, from, cy, 190 + self.rng.below(35) as i32)
+        } else {
+            self.spawn_timer = 60 + self.rng.below(120);
+            if count(|k| *k == Kind::Dragon) >= stage5::MOST_DRAGONS {
+                return;
+            }
+            // Any hole that the screen shows, but not one where Arthur is.
+            let holes: Vec<_> = stage5::HOLES
+                .into_iter()
+                .filter(|h| {
+                    (cx..cx + SCREEN_W).contains(&h.0)
+                        && (cy..cy + 224).contains(&h.1)
+                        && ((h.0 - x).abs() > 32 || (h.1 - y).abs() > 48)
+                })
+                .collect();
+            if holes.is_empty() {
+                return;
+            }
+            let hole = holes[self.rng.below(holes.len() as u32) as usize];
+            Actor::new(Kind::Dragon, hole.0, hole.1)
         };
         self.actors.push((born, None));
     }
@@ -1523,11 +1583,15 @@ impl Game {
         let Some(stage) = self.stage() else {
             return;
         };
-        let x = self.player.body.px().0;
-        if self.checkpoint < 1 && x >= stage.checkpoints[1].0 {
+        let (x, y) = self.player.body.px();
+        // The fifth stage goes up more than to the right.
+        let reached = stage.checkpoints.iter().rposition(|c| {
+            c.0 <= x && (self.level_index != stage5::LEVEL || c.1 <= y + ARTHUR_STANDS)
+        });
+        if self.checkpoint < 1 && reached == Some(1) {
             self.clock = self.clock.max(stage.time_limits[1] * FRAMES_PER_SECOND);
         }
-        if let Some(reached) = stage.checkpoints.iter().rposition(|c| c.0 <= x) {
+        if let Some(reached) = reached {
             self.checkpoint = self.checkpoint.max(reached);
         }
         if self.clock == 0 {

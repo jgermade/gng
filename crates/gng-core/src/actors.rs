@@ -11,6 +11,7 @@ use crate::{
 };
 use gng_rom::{sprite::Bounds, Rom};
 
+pub mod fifth;
 pub mod fourth;
 pub mod second;
 pub mod third;
@@ -92,6 +93,18 @@ pub mod table {
     pub const ORB: u32 = 0x4_2D1E;
     pub const LOUSE: u32 = 0x4_12F4;
     pub const BRIDGE: u32 = 0x4_3868;
+    pub const DRAGON: u32 = 0x3_044A;
+    pub const FLAIL: u32 = 0x3_6468;
+    pub const DEMON: u32 = 0x4_1BBE;
+    pub const BREATH: u32 = 0x4_23EA;
+    pub const TITAN: u32 = 0x2_44D8;
+    pub const TITAN_ARM: u32 = 0x2_54A6;
+    pub const FLARE: u32 = 0x2_4D24;
+    pub const FOG: u32 = 0x3_3A5A;
+    pub const BOSS_BURST: u32 = FOG;
+    pub const RAY: u32 = 0x3_4502;
+    pub const MAGGOT: u32 = 0x4_D8C2;
+    pub const IMP: u32 = 0x2_E876;
 }
 
 /// Terrain box of walking creatures.
@@ -249,6 +262,8 @@ pub enum Kind {
     KnightSword,
     Gremlin {
         pot: bool,
+        /// Those of the fifth stage are gray and carry stones.
+        gray: bool,
     },
     Stone,
     /// A flying shell. Those far into the cave are faster.
@@ -306,6 +321,28 @@ pub enum Kind {
     },
     /// Born in the hearts of the boss.
     Louse,
+    // From here on, those of the fifth stage (see `fifth`).
+    /// Made of bones. It comes out of a hole.
+    Dragon,
+    /// A ball with a chain that a skull throws, from the right or from the left.
+    Flail {
+        right: bool,
+    },
+    /// Breathes fire in front of a door, and does not let Arthur in.
+    Demon,
+    /// A head at the end of an arm that comes out of a wall. The slow ones stop for longer.
+    Titan {
+        right: bool,
+        slow: bool,
+    },
+    /// Its fire: steep, gentle or level.
+    Flare {
+        class: u8,
+    },
+    /// An eye in a cloud.
+    Fog,
+    /// What the boss lays.
+    Maggot,
 }
 
 #[derive(Debug, Clone)]
@@ -461,7 +498,8 @@ impl Actor {
             Kind::Pigman => 6,
             _ => second::health(kind)
                 .max(third::health(kind))
-                .max(fourth::health(kind)),
+                .max(fourth::health(kind))
+                .max(fifth::health(kind)),
         };
         let frame = match kind {
             Kind::Effect { first, .. } => first,
@@ -537,6 +575,7 @@ impl Actor {
                     .second_boxes()
                     .or_else(|| self.third_boxes())
                     .or_else(|| self.fourth_boxes())
+                    .or_else(|| self.fifth_boxes())
             }
         })
     }
@@ -621,6 +660,8 @@ impl Actor {
                 | Kind::Ember
                 | Kind::Spit
                 | Kind::Ball { .. }
+                | Kind::Flare { .. }
+                | Kind::Maggot
         )
     }
 
@@ -668,7 +709,8 @@ impl Actor {
             Kind::Pigman => 500,
             _ => second::score(self.kind)
                 .max(third::score(self.kind))
-                .max(fourth::score(self.kind)),
+                .max(fourth::score(self.kind))
+                .max(fifth::score(self.kind)),
         }
     }
 
@@ -704,6 +746,7 @@ impl Actor {
             self.second_hit(w);
             self.third_hit(w);
             self.fourth_hit(w);
+            self.fifth_hit(w);
             return false;
         }
         self.remove = true;
@@ -754,14 +797,15 @@ impl Actor {
             _ => {
                 let death = second::death(self.kind)
                     .or_else(|| third::death(self.kind))
-                    .or_else(|| fourth::death(self.kind));
+                    .or_else(|| fourth::death(self.kind))
+                    .or_else(|| fifth::death(self.kind));
                 self.burn_pieces(w);
                 if let Some((table, first, last, ticks)) = death {
                     w.spawned.push(effect(table, first, last, ticks));
                 }
                 if matches!(
                     self.kind,
-                    Kind::Bat { pot: true } | Kind::Gremlin { pot: true }
+                    Kind::Bat { pot: true } | Kind::Gremlin { pot: true, .. }
                 ) {
                     w.spawned.push(Actor::new(Kind::Pot, x, y - 12));
                 }
@@ -880,6 +924,7 @@ impl Actor {
                 self.second_step(w);
                 self.third_step(w);
                 self.fourth_step(w);
+                self.fifth_step(w);
             }
         }
         // Forget things that are far away; placed ones come back with the level.
@@ -896,6 +941,8 @@ impl Actor {
             Kind::Key => 1000,
             Kind::Bones { .. } | Kind::Bone { .. } => third::BONES_AHEAD,
             Kind::Devil { .. } if self.stage > 0 => 300,
+            // The arms are long, and dragons and fogs follow Arthur.
+            Kind::Titan { .. } | Kind::Demon | Kind::Dragon | Kind::Fog => 100,
             _ => 0,
         };
         self.remove |=
@@ -1458,6 +1505,7 @@ impl Actor {
                     .second_sprite()
                     .or_else(|| self.third_sprite())
                     .or_else(|| self.fourth_sprite())
+                    .or_else(|| self.fifth_sprite())
             }
         };
         let (x, y) = self.body.px();

@@ -513,7 +513,7 @@ impl Actor {
     pub(super) fn third_extra_sprites(&self, out: &mut Vec<Sprite>) {
         let (x, y) = self.body.px();
         match self.kind {
-            Kind::Gremlin { pot: true } => out.push(Sprite {
+            Kind::Gremlin { pot: true, .. } => out.push(Sprite {
                 x,
                 y: y + 16,
                 flip: false,
@@ -599,6 +599,7 @@ impl Actor {
     pub(super) fn third_sprite(&self) -> Option<Sprite> {
         let table = match self.kind {
             Kind::Knight { .. } | Kind::KnightSword => table::KNIGHT,
+            Kind::Gremlin { gray: true, .. } => table::IMP,
             Kind::Gremlin { .. } => table::GREMLIN,
             Kind::Stone => table::STONE,
             Kind::Clam { .. } => table::CLAM,
@@ -618,15 +619,15 @@ impl Actor {
     }
 
     /// A gremlin that comes from the top of the screen to hover at a height of the screen.
-    pub fn gremlin_at(pot: bool, x: i32, camera_y: i32, height: i32) -> Self {
-        let mut gremlin = Self::new(Kind::Gremlin { pot }, x, camera_y + 271);
+    pub fn gremlin_at(pot: bool, gray: bool, x: i32, camera_y: i32, height: i32) -> Self {
+        let mut gremlin = Self::new(Kind::Gremlin { pot, gray }, x, camera_y + 271);
         gremlin.home.1 = height;
         gremlin
     }
 
     /// A gremlin that swings down from the top of the screen.
-    pub fn gremlin_that_swings(pot: bool, x: i32, camera_y: i32) -> Self {
-        let mut gremlin = Self::new(Kind::Gremlin { pot }, x, camera_y + 288);
+    pub fn gremlin_that_swings(pot: bool, gray: bool, x: i32, camera_y: i32) -> Self {
+        let mut gremlin = Self::new(Kind::Gremlin { pot, gray }, x, camera_y + 288);
         gremlin.stage = gremlin::SWINGS;
         gremlin
     }
@@ -670,7 +671,7 @@ mod tests {
     #[test]
     fn gremlins_swing_and_dive_as_in_the_original() {
         let fly = |angles: &mut dyn Iterator<Item = i32>| {
-            let mut g = Actor::gremlin_that_swings(false, 0, 0);
+            let mut g = Actor::gremlin_that_swings(false, false, 0, 0);
             g.home.0 = 1;
             let path: Vec<_> = angles
                 .map(|angle| {

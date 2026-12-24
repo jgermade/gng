@@ -66,6 +66,8 @@ const DEVIL_AIMS: [u32; 2] = [34, 112];
 const STARS_AT: u32 = 65;
 const SHOT_AT: u32 = 31;
 /// It follows Arthur, never farther than this.
+/// A crouched devil wakes up at this distance.
+const DEVIL_WAKES: i32 = 80;
 const DEVIL_REACH: i32 = 208;
 
 /// How the columns of ground move, by look: height of the surface over their center, where
@@ -527,6 +529,14 @@ impl Actor {
             return;
         }
         match self.stage {
+            // Those of the fifth stage only wait, crouched, until Arthur is near.
+            devil::PERCHED if self.kind == (Kind::Devil { perched: false }) => {
+                self.frame = 15;
+                if dx.abs() < DEVIL_WAKES && dy.abs() < DEVIL_WAKES {
+                    w.events.push(Event::DevilLaughs);
+                    self.enter(devil::TAKES_OFF);
+                }
+            }
             devil::PERCHED => {
                 let step = self.time % 112;
                 self.frame = at_time(&THROW, step).map_or(15, |i| THROW[i].0);

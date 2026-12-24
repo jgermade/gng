@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ghouls'n Ghosts, new engine</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <section id="loader">
+      <h1>Ghouls'n Ghosts, new engine</h1>
+      <p>This engine contains no game data. Load the <code>ghouls</code> ROM set, a ZIP file that you
+        own, and it takes graphics and maps from it. The file never leaves this device.</p>
+      <label class="button" for="rom">Choose ROM file</label>
+      <input id="rom" type="file" accept=".zip,application/zip">
+      <p>You can also drop the file anywhere on this page.</p>
+      <p id="status" role="status"></p>
+    </section>
+    <section id="game" hidden>
+      <canvas id="screen" width="384" height="224" tabindex="0" aria-label="Game screen"></canvas>
+      <div id="touch" hidden>
+        <div class="pad">
+          <button data-button="up" aria-label="Up">▲</button>
+          <button data-button="left" aria-label="Left">◀</button>
+          <button data-button="right" aria-label="Right">▶</button>
+          <button data-button="down" aria-label="Down">▼</button>
+        </div>
+        <div class="actions">
+          <button data-button="fire">Throw</button>
+          <button data-button="jump">Jump</button>
+        </div>
+      </div>
+      <footer>
+        <span id="keys">Arrows move · X or Ctrl throws · Z or Space jumps · Enter starts · P pauses</span>
+        <button id="pause">Pause</button>
+        <button id="mute">Mute</button>
+        <button id="forget">Forget ROM</button>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

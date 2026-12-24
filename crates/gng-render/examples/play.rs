@@ -4,7 +4,7 @@
 //!
 //! The script is a comma separated list of steps:
 //! `<frames>[buttons]` holds buttons (`r l d u f j s`), `@x:y` teleports, `!` saves a PPM
-//! image to `<out-prefix>N.ppm` and `?` prints the state.
+//! image to `<out-prefix>N.ppm`, `?` prints the state and `i` toggles invulnerability.
 
 use gng_core::{Game, Input};
 use gng_render::{Frame, HEIGHT, WIDTH};
@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prefix = rest.first().map_or("frame", String::as_str);
     let mut game = Game::new(Rom::from_zip(&std::fs::read(rom)?)?);
     let (mut frame, mut shots) = (Frame::default(), 0);
+    let mut protected = false;
     for step in script.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(to) = step.strip_prefix('@') {
             let (x, y) = to.split_once(':').ok_or("teleport needs x:y")?;
@@ -28,6 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ppm.extend(frame.pixels.chunks_exact(4).flat_map(|p| &p[..3]));
             std::fs::write(format!("{prefix}{shots}.ppm"), ppm)?;
             shots += 1;
+        } else if step == "i" {
+            protected = !protected;
         } else if step == "?" {
             let p = game.player();
             println!(
@@ -58,6 +61,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             })?;
             for _ in 0..count.parse::<u32>()? {
+                if protected {
+                    game.protect(9);
+                }
                 game.step(Input(mask));
             }
         }

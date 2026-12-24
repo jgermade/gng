@@ -7,6 +7,8 @@ use gng_rom::{sprite::Bounds, Level};
 const STEP: i32 = 2;
 /// How deep a falling body may sink into the ground in one frame and still land on it.
 const LANDING_DEPTH: i32 = 12;
+/// Height above the feet where walls are detected.
+const SHIN: i32 = 10;
 
 /// A solid object that is not part of the map (gravestones, bridge planks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,18 +53,15 @@ impl Body {
 }
 
 impl Terrain<'_> {
+    fn block(&self, x: i32, y: i32) -> Option<&Block> {
+        self.blocks
+            .iter()
+            .find(|b| (b.left..b.right).contains(&x) && y <= b.top && y > b.bottom)
+    }
+
     /// Whether the point just below height `y` is inside something solid.
     pub fn solid(&self, x: i32, y: i32) -> bool {
-        self.level.solid(x, y - 1)
-            || self.blocks.iter().any(|b| {
-                (b.left..b.right).contains(&x)
-                    && y <= b.top
-                    && y > b.bottom.max(if b.platform {
-                        b.top - LANDING_DEPTH
-                    } else {
-                        i32::MIN
-                    })
-            })
+        self.level.solid(x, y - 1) || self.block(x, y).is_some()
     }
 
     /// Height of the surface at `x`, searching up to `up` pixels above and `down` below `y`.
@@ -73,11 +72,11 @@ impl Terrain<'_> {
             .find(|&h| self.solid(x, h) && !self.solid(x, h + 1))
     }
 
-    fn blocked(&self, x: i32, foot: i32, height: i32) -> bool {
-        // The lowest pixels are left to the step logic; walls are sampled above it.
-        (foot + LANDING_DEPTH..foot + height)
-            .step_by(8)
-            .any(|y| self.solid(x, y + 1))
+    /// Whether the terrain stops a body that moves sideways through the air. As in the
+    /// original only one point is tested, which lets heads and shoulders pass thin platforms.
+    fn blocked(&self, x: i32, foot: i32) -> bool {
+        let y = foot + SHIN;
+        self.level.wall(x, y - 1) || self.block(x, y).is_some_and(|b| !b.platform)
     }
 
     /// Pushes the body out of walls on the side it moves towards. Returns true if it hit one.
@@ -86,7 +85,7 @@ impl Terrain<'_> {
         let mut hit = false;
         for _ in 0..8 {
             let edge = (body.x >> 8) + bounds.x + dir * bounds.hw;
-            if dir == 0 || !self.blocked(edge, foot, 2 * bounds.hh) {
+            if dir == 0 || !self.blocked(edge, foot) {
                 break;
             }
             body.x -= px(dir);
@@ -99,13 +98,12 @@ impl Terrain<'_> {
     pub fn walk(&self, body: &mut Body, bounds: Bounds) -> bool {
         let dir = body.vx.signum();
         body.x += body.vx;
-        self.walls(body, bounds, dir);
         let foot_offset = bounds.y - bounds.hh;
         let front = if dir == 0 { 1 } else { dir };
         let foot = (body.y >> 8) + foot_offset;
         let edge = |body: &Body, side: i32| (body.x >> 8) + bounds.x + side * bounds.hw;
         // Steps too tall to climb act as walls.
-        for _ in 0..4 {
+        for _ in 0..8 {
             let x = edge(body, front);
             if self.solid(x, foot + STEP + 1)
                 && self.surface(x, foot, STEP, 0).is_none()

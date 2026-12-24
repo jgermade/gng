@@ -255,7 +255,11 @@ impl Actor {
             Kind::Ninja { weaving } => {
                 self.body.vx = if weaving { -307 } else { -359 };
                 if weaving {
-                    self.body.vy = if self.time / 76 % 2 == 0 { -153 } else { 153 };
+                    self.body.vy = if (self.time / 76).is_multiple_of(2) {
+                        -153
+                    } else {
+                        153
+                    };
                 }
                 self.body.advance();
                 self.cycle(if weaving { 4 } else { 0 }, 4, if weaving { 6 } else { 2 });
@@ -325,7 +329,7 @@ impl Actor {
         }
         // Forget things that are far away; placed ones come back with the level.
         let (sx, sy) = (self.body.px().0 - w.camera.0, self.body.px().1 - w.camera.1);
-        self.remove |= !(-96..480).contains(&sx) || sy < -48 || sy > 460;
+        self.remove |= !(-96..480).contains(&sx) || !(-48..=460).contains(&sy);
     }
 
     fn reaper(&mut self, w: &mut World, dx: i32, dy: i32) {
@@ -500,7 +504,7 @@ impl Actor {
             _ => {
                 self.frame = if self.time < 20 { 7 } else { 8 };
                 let (x, y) = self.body.px();
-                if self.time > 20 && self.time % 6 == 0 && self.time < 70 {
+                if self.time > 20 && self.time.is_multiple_of(6) && self.time < 70 {
                     // Aimed at whoever is on the floor below.
                     w.spawned
                         .push(Actor::new(Kind::Vomit, x, y - 34).moving(0, -0x200));

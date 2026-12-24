@@ -108,7 +108,7 @@ impl Boss {
             }
             State::Fighting => self.fight(target, spawned),
             State::Dying => {
-                if self.time % 8 == 0 && self.time < 140 {
+                if self.time.is_multiple_of(8) && self.time < 140 {
                     // Scatter explosions over the body without needing randomness.
                     let (x, y) = self.body.px();
                     let k = self.time as i32 / 8;
@@ -147,7 +147,7 @@ impl Boss {
             _ => 0,
         };
         self.body.advance();
-        if self.time % 10 == 0 {
+        if self.time.is_multiple_of(10) {
             self.pose = match self.goal {
                 g if g > self.pose => self.pose + 1,
                 g if g < self.pose => self.pose - 1,

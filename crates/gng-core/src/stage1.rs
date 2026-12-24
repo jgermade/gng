@@ -15,7 +15,8 @@ const fn at(kind: Kind, x: i32, y: i32) -> Placement {
 pub const START: (i32, i32) = (192, 75);
 /// Where Arthur restarts, by furthest point reached.
 pub const CHECKPOINTS: [(i32, i32); 3] = [START, (2920, 90), (4850, 90)];
-pub const TIME_LIMIT: u32 = 150;
+/// Seconds on the clock when starting from each checkpoint. Reaching one also refills it.
+pub const TIME_LIMITS: [u32; 3] = [150, 180, 180];
 
 /// Reapers rise from the ground while Arthur is in this range.
 pub const REAPERS: std::ops::Range<i32> = 0..2350;

@@ -150,7 +150,7 @@ impl Player {
         }
     }
 
-    pub(crate) fn alive(&self) -> bool {
+    pub fn alive(&self) -> bool {
         !matches!(self.state, State::Dying | State::Dead)
     }
 
@@ -205,14 +205,20 @@ impl Player {
         }
     }
 
-    /// Side of the ladder at height `y` and distance to its center line, if within reach.
-    fn ladder(&self, terrain: &Terrain, y: i32) -> Option<i32> {
+    /// Tests for the tiles that mark both ends of a ladder at height `y`. Returns the distance
+    /// to the ladder's center line and the pixel row inside the tile, counted from its top.
+    fn ladder_end(&self, terrain: &Terrain, y: i32) -> Option<(i32, i32)> {
         let x = self.body.x >> 8;
         // World heights are one above the pixel row they rest on (see `Terrain::solid`).
         let delta = match terrain.level.front_tile(x, y - 1).ladder()? {
             LadderHalf::Left => 15 - x.rem_euclid(16),
             LadderHalf::Right => -x.rem_euclid(16),
         };
+        Some((delta, 15 - (y - 1).rem_euclid(16)))
+    }
+
+    fn ladder(&self, terrain: &Terrain, y: i32) -> Option<i32> {
+        let (delta, _) = self.ladder_end(terrain, y)?;
         (delta.abs() <= 8).then_some(delta)
     }
 
@@ -426,17 +432,16 @@ impl Player {
     }
 
     fn grab_ladder(&mut self, rom: &Rom, terrain: &Terrain, input: Input) -> bool {
-        let y = self.body.y >> 8;
+        let center = (self.body.y >> 8) + self.frame(rom).body.y;
         if input.held(Input::UP) {
-            if let Some(delta) = self.ladder(terrain, y + 4) {
+            if let Some(delta) = self.ladder(terrain, center + 4) {
                 self.body.x += px(delta);
                 self.state = State::Ladder;
                 self.play(rom, self.record(pose::CLIMB), 0);
                 return true;
             }
         } else if input.held(Input::DOWN) {
-            let hh = self.frame(rom).body.hh;
-            if let Some(delta) = self.ladder(terrain, y - hh - 8) {
+            if let Some(delta) = self.ladder(terrain, self.foot(rom) + 8) {
                 self.body.x += px(delta);
                 self.body.y -= px(0x13);
                 self.state = State::LadderTop;
@@ -448,12 +453,14 @@ impl Player {
     }
 
     fn on_ladder(&mut self, rom: &Rom, terrain: &Terrain, input: Input) {
-        let y = self.body.y >> 8;
+        let body = self.frame(rom).body;
+        let center = (self.body.y >> 8) + body.y;
         self.body.vx = 0;
         if input.held(Input::UP) {
+            let head = center + body.hh;
             if self
-                .ladder(terrain, y + self.frame(rom).body.hh - 10)
-                .is_none()
+                .ladder_end(terrain, head)
+                .is_some_and(|(_, row)| row <= 1)
             {
                 self.state = State::LadderTop;
                 self.play(rom, self.record(pose::LADDER_TOP), 1);
@@ -463,22 +470,19 @@ impl Player {
             self.body.y += CLIMB_SPEED;
             self.animate(rom, self.record(pose::CLIMB), 4);
         } else if input.held(Input::DOWN) {
+            if self
+                .ladder_end(terrain, center + 4)
+                .is_some_and(|(_, row)| row >= 7)
+            {
+                // Close to the ground: fall the last pixels.
+                self.stand(rom);
+                self.state = State::Air {
+                    gravity: FALL_GRAVITY,
+                };
+                return;
+            }
             self.body.y -= CLIMB_SPEED;
             self.animate(rom, self.record(pose::CLIMB), 4);
-            let bounds = self.frame(rom).body;
-            let foot = self.foot(rom);
-            let x = self.body.x >> 8;
-            let landed = [-bounds.hw, bounds.hw]
-                .iter()
-                .find_map(|dx| terrain.surface(x + dx, foot, 6, 0));
-            if self.ladder(terrain, y + 4).is_none()
-                || (landed.is_some() && self.ladder(terrain, foot - 4).is_none())
-            {
-                if let Some(ground) = landed {
-                    self.body.y += px(ground - foot);
-                }
-                self.stand(rom);
-            }
         }
     }
 

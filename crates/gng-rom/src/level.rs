@@ -4,6 +4,8 @@
 use crate::{Palette, Rom};
 
 pub const LEVEL_COUNT: usize = 11;
+/// Levels with ground to walk on: the maps of 6 and 8 are empty and 10 has no collision.
+pub const PLAYABLE_LEVELS: [usize; 8] = [0, 1, 2, 3, 4, 5, 7, 9];
 pub const BLOCK_W: i32 = 384;
 pub const BLOCK_H: i32 = 256;
 
@@ -181,6 +183,11 @@ impl Level {
             b as usize * 0x180 + (cx * 8 + cy) as usize * 4,
             0x1000,
         )
+    }
+
+    /// Whether a solid point also stops sideways movement. Thin platforms do not.
+    pub fn wall(&self, x: i32, y: i32) -> bool {
+        self.front_tile(x, y).attr & 0x200 == 0 && self.solid(x, y)
     }
 
     /// Whether the world pixel is solid ground. The six high attribute bits of a front tile

@@ -148,20 +148,29 @@ impl Frame {
         self.clear();
         // The backdrop scrolls at half speed.
         let back = (camera.0 / 2, camera.1 / 2);
+        let first_level = game.level_index() == 0;
+        let mut back_palettes = level.back_palettes;
+        if first_level {
+            fade_clouds(&mut back_palettes, camera.0);
+        }
         self.layer(
             back,
             32,
-            &level.back_palettes,
+            &back_palettes,
             |x, y| level.back_tile(x, y),
             |c, r| rom.tile32_row(c, r),
         );
-        self.layer(
-            camera,
-            16,
-            &level.front_palettes,
-            |x, y| level.front_tile(x, y),
-            |c, r| rom.tile16_row(c, r),
-        );
+        let front = |x, y| {
+            let water = first_level && y == WATER_Y && x >= WATER_X;
+            if water {
+                water_tile(x, game.phase_time())
+            } else {
+                level.front_tile(x, y)
+            }
+        };
+        self.layer(camera, 16, &level.front_palettes, front, |c, r| {
+            rom.tile16_row(c, r)
+        });
         for sprite in game.sprites() {
             self.sprite(rom, level, camera, sprite);
         }
@@ -170,6 +179,24 @@ impl Frame {
         } else {
             self.hud(game);
         }
+    }
+}
+
+/// The river of the first level is not part of its map: it fills this row to the right end.
+const WATER_X: i32 = 2736;
+const WATER_Y: i32 = 16;
+
+fn water_tile(x: i32, time: u32) -> Tile {
+    const CODES: [[u16; 2]; 3] = [[0x224F, 0x2247], [0x2257, 0x2256], [0x225F, 0x225E]];
+    let code = CODES[(time / 10 % 3) as usize][(x / 16 % 2) as usize];
+    Tile { code, attr: 0x18 }
+}
+
+/// The storm clouds of the first level darken before their map ends.
+fn fade_clouds(palettes: &mut [Palette; 32], camera_x: i32) {
+    let darkness = (camera_x - 2130).clamp(0, 232);
+    for channel in palettes[4..8].as_flattened_mut().as_flattened_mut() {
+        *channel = (i32::from(*channel) * (348 - darkness) / 348) as u8;
     }
 }
 
@@ -193,6 +220,15 @@ mod tests {
         f.row(0, -1, &[1], false, &palette);
         f.row(WIDTH as i32 - 1, HEIGHT as i32 - 1, &[1, 1], true, &palette);
         assert_eq!(f.pixels[f.pixels.len() - 4..], [9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn clouds_fade_to_a_third() {
+        let mut p = [[[90; 3]; 16]; 32];
+        fade_clouds(&mut p, 0);
+        assert_eq!(p[5][3], [90; 3]);
+        fade_clouds(&mut p, 5000);
+        assert_eq!((p[5][3], p[8][3]), ([30; 3], [90; 3]));
     }
 
     #[test]

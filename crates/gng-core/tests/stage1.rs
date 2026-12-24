@@ -1,0 +1,137 @@
+//! Plays the first stage with the real ROM, given by the `GNG_ROM` environment variable.
+//! Without it these tests are skipped, because the ROM cannot be part of the repository.
+
+use gng_core::{Armor, Event, Game, Input, Phase};
+use gng_rom::{level::PLAYABLE_LEVELS, Rom};
+
+fn game() -> Option<Game> {
+    let Some(path) = std::env::var_os("GNG_ROM") else {
+        eprintln!("skipped: set GNG_ROM to the path of the ROM set");
+        return None;
+    };
+    let zip = std::fs::read(path).expect("GNG_ROM must be readable");
+    let mut game = Game::new(Rom::from_zip(&zip).expect("GNG_ROM must be a valid set"));
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    while game.phase() != Phase::Play {
+        game.step(Input(0));
+    }
+    Some(game)
+}
+
+/// Holds a direction until `done`, jumping when stuck. Panics if it takes too long.
+fn travel(game: &mut Game, buttons: u8, done: impl Fn(i32, i32) -> bool) {
+    let (mut stuck, mut last) = (0, 0);
+    for t in 0..3000 {
+        let (x, y) = game.player().body.px();
+        if done(x, y) {
+            return;
+        }
+        stuck = if x == last { stuck + 1 } else { 0 };
+        last = x;
+        let climbing = buttons & (Input::UP | Input::DOWN) != 0;
+        let jump = if !climbing && stuck > 10 && t % 20 < 4 {
+            Input::JUMP
+        } else {
+            0
+        };
+        game.protect(9);
+        game.step(Input(buttons | jump));
+        assert_eq!(game.phase(), Phase::Play, "died at {x},{y}");
+    }
+    panic!("stuck at {:?}", game.player().body.px());
+}
+
+#[test]
+fn the_stage_can_be_completed() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    travel(g, Input::RIGHT, |x, _| x >= 4222);
+    travel(g, Input::UP, |_, y| y >= 250);
+    travel(g, Input::RIGHT, |x, _| x >= 4510);
+    travel(g, Input::UP, |_, y| y >= 376);
+    travel(g, Input::LEFT, |x, _| x <= 4290);
+    travel(g, Input::UP, |_, y| y >= 440);
+    travel(g, Input::RIGHT, |x, _| x >= 5090);
+    let score = g.hud().score;
+    // Fight from a distance, jumping now and then to reach the head.
+    let mut cleared = false;
+    for t in 0..12_000 {
+        let fire = if t % 14 < 2 { Input::FIRE } else { 0 };
+        let jump = if t % 90 < 2 { Input::JUMP } else { 0 };
+        let x = g.player().body.px().0;
+        let aim = if x > 5060 {
+            Input::LEFT
+        } else if x < 4990 {
+            Input::RIGHT
+        } else {
+            0
+        };
+        let turn = if t % 50 == 0 { Input::RIGHT } else { 0 };
+        g.protect(9);
+        g.step(Input(fire | jump | if turn != 0 { turn } else { aim }));
+        if g.events().contains(&Event::Clear) {
+            cleared = true;
+            break;
+        }
+    }
+    assert!(cleared, "boss alive, Arthur at {:?}", g.player().body.px());
+    assert!(g.hud().score >= score + 10_000);
+}
+
+#[test]
+fn enemies_strip_the_armor_and_then_kill() {
+    let Some(mut game) = game() else { return };
+    let mut seen = Vec::new();
+    // Standing still is not safe: reapers come.
+    for _ in 0..6000 {
+        game.step(Input(0));
+        seen.extend_from_slice(game.events());
+        if seen.contains(&Event::Die) {
+            break;
+        }
+    }
+    assert!(seen.contains(&Event::Hurt) && seen.contains(&Event::Die));
+    assert_eq!(game.player().armor, Armor::None);
+    assert_eq!(game.hud().lives, 2);
+}
+
+#[test]
+fn the_same_inputs_give_the_same_game() {
+    let (Some(mut a), Some(mut b)) = (game(), game()) else {
+        return;
+    };
+    for t in 0u32..3000 {
+        let input = Input((t / 16 * 7 % 64) as u8 & !Input::LEFT);
+        a.step(input);
+        b.step(input);
+    }
+    assert_eq!(a.player().body, b.player().body);
+    assert_eq!(a.sprites(), b.sprites());
+}
+
+#[test]
+fn every_level_has_a_place_to_stand() {
+    let Some(path) = std::env::var_os("GNG_ROM") else {
+        return;
+    };
+    let rom = std::fs::read(path).unwrap();
+    for (steps, index) in PLAYABLE_LEVELS.into_iter().enumerate().skip(1) {
+        let mut game = Game::new(Rom::from_zip(&rom).unwrap());
+        for _ in 0..steps {
+            game.step(Input(0));
+            game.step(Input(Input::RIGHT));
+        }
+        assert_eq!(game.level_index(), index);
+        game.step(Input(Input::START));
+        for _ in 0..200 {
+            game.step(Input(0));
+        }
+        assert_eq!(game.phase(), Phase::Play, "level {index}");
+        assert!(
+            game.player().alive(),
+            "level {index}: {:?}",
+            game.player().body.px()
+        );
+    }
+}

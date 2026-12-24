@@ -8,7 +8,7 @@ use crate::{
     player::{Armor, Player, Weapon},
     stage1, Rng, Sprite, SCREEN_W,
 };
-use gng_rom::{level::LEVEL_COUNT, Level, Rom};
+use gng_rom::{level::PLAYABLE_LEVELS, Level, Rom};
 
 const FRAMES_PER_SECOND: u32 = 60;
 const LIVES: u32 = 3;
@@ -167,7 +167,7 @@ impl Game {
 
     /// Selects a level from the title screen.
     fn select_level(&mut self, index: usize) {
-        self.level_index = index % LEVEL_COUNT;
+        self.level_index = index;
         self.level = Level::load(&self.rom, self.level_index);
         self.size = self.level.size();
         self.reset_stage();
@@ -211,7 +211,7 @@ impl Game {
         let stage = self.level_index == 0;
         self.slots = vec![Slot::Armed; if stage { stage1::PLACEMENTS.len() } else { 0 }];
         self.boss = stage.then(Boss::new);
-        self.clock = stage1::TIME_LIMIT * FRAMES_PER_SECOND;
+        self.clock = stage1::TIME_LIMITS[self.checkpoint] * FRAMES_PER_SECOND;
         self.spawn_timer = 60;
         self.follow_player();
     }
@@ -233,9 +233,13 @@ impl Game {
         match self.phase {
             Phase::Title => {
                 if pressed.dir() != 0 {
-                    let count = LEVEL_COUNT as i32;
-                    let next = (self.level_index as i32 + pressed.dir()).rem_euclid(count);
-                    self.select_level(next as usize);
+                    let current = PLAYABLE_LEVELS
+                        .iter()
+                        .position(|l| *l == self.level_index)
+                        .unwrap_or(0);
+                    let next =
+                        (current as i32 + pressed.dir()).rem_euclid(PLAYABLE_LEVELS.len() as i32);
+                    self.select_level(PLAYABLE_LEVELS[next as usize]);
                 } else if start {
                     self.score = 0;
                     self.lives = LIVES;
@@ -270,6 +274,7 @@ impl Game {
         self.update_blocks();
         self.step_player(input, pressed);
         self.follow_player();
+        self.place_actors();
         if playing {
             self.spawn();
         }
@@ -291,6 +296,13 @@ impl Game {
                     right: x + 25,
                     bottom: y - 19,
                     top: y + 5,
+                    platform: false,
+                }),
+                Kind::Chest if a.stage > 0 => self.blocks.push(Block {
+                    left: x - 14,
+                    right: x + 14,
+                    bottom: y - 16,
+                    top: y + 13,
                     platform: false,
                 }),
                 Kind::Plank if a.stage < 2 => self.blocks.push(Block {
@@ -331,7 +343,8 @@ impl Game {
         }
     }
 
-    fn spawn(&mut self) {
+    /// Creates the fixed objects and enemies that are about to come into view.
+    fn place_actors(&mut self) {
         if self.level_index != 0 {
             return;
         }
@@ -350,11 +363,16 @@ impl Game {
                 _ => {}
             }
         }
+    }
+
+    /// Creates the enemies that keep coming.
+    fn spawn(&mut self) {
         self.spawn_timer = self.spawn_timer.saturating_sub(1);
-        if self.spawn_timer > 0 || !self.player.alive() {
+        if self.is_exploration() || self.spawn_timer > 0 || !self.player.alive() {
             return;
         }
         let (x, y) = self.player.body.px();
+        let cx = self.camera.0;
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         if stage1::REAPERS.contains(&x) {
             self.spawn_timer = 50 + self.rng.below(60);
@@ -550,11 +568,6 @@ impl Game {
                 self.events.push(Event::GameOver);
                 self.enter(Phase::GameOver);
             } else {
-                let x = self.player.body.px().0;
-                self.checkpoint = stage1::CHECKPOINTS
-                    .iter()
-                    .rposition(|c| c.0 <= x.max(stage1::START.0))
-                    .unwrap_or(0);
                 self.reset_stage();
                 self.enter(Phase::Ready);
             }
@@ -564,6 +577,13 @@ impl Game {
             return;
         }
         self.clock = self.clock.saturating_sub(1);
+        let x = self.player.body.px().0;
+        if self.checkpoint < 1 && x >= stage1::CHECKPOINTS[1].0 {
+            self.clock = stage1::TIME_LIMITS[1] * FRAMES_PER_SECOND;
+        }
+        if let Some(reached) = stage1::CHECKPOINTS.iter().rposition(|c| c.0 <= x) {
+            self.checkpoint = self.checkpoint.max(reached);
+        }
         if self.clock == 0 {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
@@ -607,6 +627,12 @@ impl Game {
         out.extend(self.shots.iter().map(Shot::sprite));
         out.extend(self.player.sprite());
         out
+    }
+
+    /// Keeps Arthur invulnerable for a while, for tests and debugging.
+    #[doc(hidden)]
+    pub fn protect(&mut self, frames: u32) {
+        self.player.safe = frames;
     }
 
     /// Moves Arthur, for tests and debugging.

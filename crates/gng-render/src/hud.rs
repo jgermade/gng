@@ -133,7 +133,7 @@ impl Frame {
     pub(crate) fn title(&mut self, game: &Game) {
         self.centered(game, 9, "GHOULS N GHOSTS", BOX);
         self.centered(game, 11, "NEW ENGINE", LABEL);
-        if game.phase_time() / 32 % 2 == 0 {
+        if (game.phase_time() / 32).is_multiple_of(2) {
             self.centered(game, 18, "PRESS START", BOX);
         }
         let name = match game.level_index() {

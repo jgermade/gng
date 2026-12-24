@@ -1,8 +1,8 @@
 //! Plays a song or effect into a WAV file, or lists its writes to the chip.
 //!
-//! `sound <rom.zip> <s|e><number> <ticks> [out.wav]`
+//! `sound <rom.zip> <s|e><number> <ticks> [out.wav|out.raw]`
 
-use gng_audio::{Chip, Player, Sequencer};
+use gng_audio::{Chip, Opm, Player, Sequencer};
 use std::io::Write;
 
 struct Log(u32);
@@ -35,6 +35,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     };
+    if out.ends_with(".raw") {
+        // Stereo 32-bit integers at the rate of the chip, to compare synthesizers.
+        let (mut sequencer, mut chip) = (Sequencer::new(data), Opm::new());
+        if song {
+            sequencer.play_song(&mut chip, number);
+        } else {
+            sequencer.play_effect(&mut chip, number);
+        }
+        let mut raw = Vec::new();
+        for _ in 0..ticks {
+            sequencer.tick(&mut chip);
+            for _ in 0..224 {
+                raw.extend(chip.sample().map(i32::to_le_bytes).as_flattened());
+            }
+        }
+        std::fs::write(out, raw)?;
+        return Ok(());
+    }
     const RATE: u32 = 48_000;
     let mut player = Player::new(data, f64::from(RATE));
     if song {

@@ -6,12 +6,13 @@ export const HEIGHT = 224;
 export async function loadEngine(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Cannot load the engine (${response.status})`);
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+  const { module, instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
   const wasm = instance.exports;
   // Views must be created again after every call that may grow the memory.
   const bytes = (at, length) => new Uint8Array(wasm.memory.buffer, at, length);
 
   return {
+    module,
     /** Starts a game from the bytes of a ROM ZIP. Throws with a readable message. */
     load(zip) {
       const at = wasm.upload_buffer(zip.length);
@@ -20,10 +21,10 @@ export async function loadEngine(url) {
         throw new Error(new TextDecoder().decode(bytes(wasm.message_ptr(), wasm.message_len())));
       }
     },
-    /** Advances one frame and returns the events that happened, as an array of codes. */
+    /** Advances one frame and returns the numbers of the sounds to play. */
     step(buttons) {
       const count = wasm.step(buttons);
-      return count ? [...bytes(wasm.events_ptr(), count)] : [];
+      return count ? [...bytes(wasm.sounds_ptr(), count)] : [];
     },
     /** Draws the current frame into an ImageData. */
     draw(image) {

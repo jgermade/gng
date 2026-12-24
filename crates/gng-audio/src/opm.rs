@@ -7,6 +7,7 @@ use crate::Chip;
 pub const SAMPLE_RATE: f64 = 3_579_545.0 / 64.0;
 
 const SILENT: u32 = 0x3FF;
+const QUIET: u32 = 0x380;
 /// Key fractions (1/64 of a semitone) in an octave.
 const OCTAVE: i32 = 12 * 64;
 /// Operators are written in the order 1, 3, 2, 4.
@@ -26,6 +27,38 @@ const DETUNE: [[u8; 4]; 32] = [
 ];
 /// Second detune, in key fractions.
 const COARSE_DETUNE: [i32; 4] = [0, 384, 500, 608];
+
+/// Phase steps of the highest octave, one per key fraction, in units of 32. The chip has them
+/// in a table that is only roughly exponential, and small errors would add up audibly between
+/// detuned operators. Stored as the first step and the increments, one digit each
+/// and one row per semitone.
+const FIRST_STEP: u32 = 1299;
+const STEP_INCREMENTS: [&[u8; 64]; 12] = [
+    b"1111111211121112111111121112111211111112111211121112111211121112",
+    b"1112111211121112111211121112111211121112121112121112111211121113",
+    b"1112111212111212111211121211121311121212111212121112121211121212",
+    b"1112121211121212111212121112121311121212121211131112121212121114",
+    b"1112121212121113121212121212121312121212121212121212121212121213",
+    b"1212121221212122121212122121212312122122121221221212212212122122",
+    b"1212212212122123121221222122121312122122212212131222122212221222",
+    b"1222122212221223122212221222122212221222221222131222221312222213",
+    b"1222221312222213122222131222221312222213221312231222221322131224",
+    b"1222221322131223222131322221313322213132222131322221313222213134",
+    b"2221313222213133222131322221313422213132222331332221313222233133",
+    b"2221313222233134222131322223313422213132222331352221313222233130",
+];
+
+fn phase_steps() -> Vec<u32> {
+    let mut step = FIRST_STEP;
+    let digits = STEP_INCREMENTS.iter().flat_map(|row| row.iter());
+    digits
+        .map(|digit| {
+            let current = step * 32;
+            step += u32::from(digit - b'0');
+            current
+        })
+        .collect()
+}
 
 struct Tables {
     /// Attenuation of a quarter of sine, in 1/256 of a halving.
@@ -47,9 +80,7 @@ impl Tables {
         Self {
             sine: std::array::from_fn(sine),
             power: std::array::from_fn(power),
-            step: (0..OCTAVE)
-                .map(|i| (41568.0 * 2f64.powf(f64::from(i) / f64::from(OCTAVE))).round() as u32)
-                .collect(),
+            step: phase_steps(),
         }
     }
 
@@ -134,7 +165,8 @@ impl Operator {
         if self.stage == Stage::Attack {
             if rate < 62 {
                 let left = !(self.envelope as i32);
-                self.envelope = (self.envelope as i32 + (left * amount as i32 >> 4)).max(0) as u32;
+                self.envelope =
+                    (self.envelope as i32 + ((left * amount as i32) >> 4)).max(0) as u32;
             }
         } else {
             self.envelope = (self.envelope + amount).min(SILENT);
@@ -193,16 +225,22 @@ struct Lfo {
     vibrato_depth: u8,
     counter: u32,
     hold: bool,
+    /// Random value of the noise wave, renewed at every step of the LFO.
+    random: u32,
 }
 
 impl Lfo {
     /// Advances and returns the tremolo (0..=255) and vibrato (signed) of this sample.
     fn step(&mut self, noise: u32) -> (u32, i32) {
+        let before = self.counter >> 22;
         if self.hold {
             self.counter = 0;
         } else {
             let mantissa = 0x10 | u32::from(self.frequency & 0xF);
             self.counter = self.counter.wrapping_add(mantissa << (self.frequency >> 4));
+        }
+        if self.counter >> 22 != before {
+            self.random = noise & 0xFF;
         }
         let index = self.counter >> 22 & 0xFF;
         let (tremolo, vibrato) = match self.wave {
@@ -226,12 +264,12 @@ impl Lfo {
                     },
                 )
             }
-            _ => (noise & 0xFF, noise & 0xFF),
+            _ => (self.random, self.random),
         };
         let vibrato = i32::from(vibrato as u8 as i8);
         (
-            tremolo * u32::from(self.tremolo_depth) >> 7,
-            vibrato * i32::from(self.vibrato_depth) >> 7,
+            (tremolo * u32::from(self.tremolo_depth)) >> 7,
+            (vibrato * i32::from(self.vibrato_depth)) >> 7,
         )
     }
 }
@@ -300,9 +338,9 @@ impl Opm {
     /// Next stereo sample, left then right.
     pub fn sample(&mut self) -> [i32; 2] {
         self.noise.step();
-        let (tremolo, vibrato) = self.lfo.step(self.noise.register >> 17);
+        let (tremolo, vibrato) = self.lfo.step(self.noise.register);
         self.samples += 1;
-        let envelopes = self.samples % 3 == 0;
+        let envelopes = self.samples.is_multiple_of(3);
         if envelopes {
             self.envelope_counter = self.envelope_counter.wrapping_add(1);
         }
@@ -328,8 +366,16 @@ impl Opm {
 }
 
 impl Channel {
+    /// Nothing can be heard until the next key. The start of a slow attack is silent too, but
+    /// its phase is already running.
+    fn idle(&self) -> bool {
+        self.operators
+            .iter()
+            .all(|op| op.envelope == SILENT && op.stage == Stage::Release)
+    }
+
     fn advance(&mut self, tables: &Tables, vibrato: i32) {
-        if self.operators.iter().all(|op| op.envelope == SILENT) {
+        if self.idle() {
             return;
         }
         let pitch_depth = self.sensitivity >> 4 & 7;
@@ -365,7 +411,7 @@ impl Channel {
     }
 
     fn output(&mut self, tables: &Tables, tremolo: u32, noise: Option<bool>) -> i32 {
-        if self.operators.iter().all(|op| op.envelope == SILENT) {
+        if self.idle() {
             self.feedback = [0; 2];
             return 0;
         }
@@ -374,6 +420,10 @@ impl Channel {
             s => tremolo << (s - 1),
         };
         let run = |op: &Operator, modulation: i32| {
+            // Mostly an optimization; what is left at this level is a couple of bits.
+            if op.envelope > QUIET {
+                return 0;
+            }
             let phase = (op.phase >> 10).wrapping_add_signed(modulation);
             tables.wave(phase & 0x3FF, op.attenuation(tremolo))
         };
@@ -395,7 +445,7 @@ impl Channel {
             }
             None => run(four, modulation >> 1),
         };
-        let (a2, limit) = (a >> 1, 8191);
+        let (a2, limit) = (a >> 1, 0x7FFF);
         let sum = match self.connection & 7 {
             0 => last(run(three, run(two, a2) >> 1)),
             1 => last(run(three, (a + run(two, 0)) >> 1)),
@@ -474,6 +524,14 @@ mod tests {
         let cycles = samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
         assert!((439..=441).contains(&cycles), "{cycles}");
         assert!((8000..8192).contains(samples.iter().max().unwrap()));
+    }
+
+    #[test]
+    fn an_octave_doubles_the_phase_step() {
+        let steps = phase_steps();
+        let next = f64::from(steps[767]) * 2f64.powf(1.0 / 768.0);
+        assert!((next / f64::from(steps[0]) - 2.0).abs() < 0.01);
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]

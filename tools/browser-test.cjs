@@ -23,6 +23,22 @@ const server = http.createServer((req, res) => {
   const url = `http://localhost:${server.address().port}/`;
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  // Listens to whatever the page sends to the speakers.
+  await page.addInitScript(() => {
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (target, ...rest) {
+      if (target instanceof AudioDestinationNode) {
+        window.meter = new AnalyserNode(this.context, { fftSize: 32768 });
+        connect.call(this, window.meter);
+      }
+      return connect.call(this, target, ...rest);
+    };
+  });
+  const loudness = () => page.evaluate(() => {
+    const samples = new Float32Array(window.meter.fftSize);
+    window.meter.getFloatTimeDomainData(samples);
+    return Math.max(...samples.map(Math.abs));
+  });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -58,6 +74,12 @@ const server = http.createServer((req, res) => {
     await page.waitForTimeout(150);
     await shot('play');
     await page.keyboard.up('ArrowRight');
+    const peak = await loudness();
+    assert(peak > 0.05 && peak < 1, `the music plays (peak ${peak})`);
+    await page.click('#mute');
+    await page.waitForTimeout(900);
+    assert.strictEqual(await loudness(), 0, 'mute silences it');
+    await page.click('#mute');
     assert.notStrictEqual((await screen()).sum, before.sum, 'Arthur moves');
 
     await page.click('#pause');

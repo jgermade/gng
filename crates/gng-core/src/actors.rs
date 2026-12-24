@@ -2,6 +2,7 @@
 //! frame sequences were measured from the original; decision making is approximated.
 
 use crate::{
+    game::Event,
     physics::{bounds, Body, Terrain},
     player::{Aim, Throw, Weapon},
     px, Image, Rng, Sprite,
@@ -90,6 +91,7 @@ pub struct World<'a> {
     /// Left edge of the screen.
     pub camera: (i32, i32),
     pub rng: &'a mut Rng,
+    pub events: &'a mut Vec<Event>,
     pub spawned: Vec<Actor>,
 }
 
@@ -253,6 +255,9 @@ impl Actor {
             Kind::Blade { large } => self.blade(large),
             Kind::Plank => self.plank(w),
             Kind::Ninja { weaving } => {
+                if self.time == 1 {
+                    w.events.push(Event::NinjaFlight);
+                }
                 self.body.vx = if weaving { -307 } else { -359 };
                 if weaving {
                     self.body.vy = if (self.time / 76).is_multiple_of(2) {
@@ -283,6 +288,7 @@ impl Actor {
                 if self.stage == 0 {
                     // Rises from the ground once Arthur has gone past it.
                     if (80..200).contains(&dx) {
+                        w.events.push(Event::ChestRise);
                         self.enter(1);
                     }
                 } else {
@@ -335,6 +341,9 @@ impl Actor {
     fn reaper(&mut self, w: &mut World, dx: i32, dy: i32) {
         match self.stage {
             0 => {
+                if self.time == 1 {
+                    w.events.push(Event::ReaperRise);
+                }
                 self.frame = REAPER_RISE[(self.time / 13).min(6) as usize];
                 self.right = dx > 0;
                 if self.time >= 91 {
@@ -378,6 +387,7 @@ impl Actor {
                 self.frame = [2, 2, 6, 6, 3, 4, 5, 4, 3, 2][(self.time / 12 % 10) as usize];
                 self.face(w.target.0);
                 if self.time > 60 && dx.abs() < 100 {
+                    w.events.push(Event::VultureDive);
                     self.enter(1);
                 }
             }
@@ -415,6 +425,7 @@ impl Actor {
         let flying = self.time > 34 && self.time % 90 == 16;
         if flying && dx.abs() < 220 {
             let (x, y) = self.home;
+            w.events.push(Event::PlantSpit);
             for vx in [-651, 0, 651] {
                 w.spawned
                     .push(Actor::new(Kind::Skull, x, y + 11).moving(vx, 615));
@@ -502,6 +513,9 @@ impl Actor {
                 }
             }
             _ => {
+                if self.time == 1 {
+                    w.events.push(Event::PigmanGrunt);
+                }
                 self.frame = if self.time < 20 { 7 } else { 8 };
                 let (x, y) = self.body.px();
                 if self.time > 20 && self.time.is_multiple_of(6) && self.time < 70 {

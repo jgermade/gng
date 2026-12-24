@@ -27,18 +27,29 @@ pub enum Phase {
 
 /// Things that happened during a frame, for sound effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
 pub enum Event {
-    Start = 1,
+    /// Start pressed on the title screen.
+    Start,
+    /// Arthur appears, at the beginning or after losing a life.
+    Appear,
     Jump,
+    Land,
     Throw,
+    /// A weapon hit something it cannot damage.
     Clang,
     Kill,
     Hurt,
     Die,
     Pickup,
-    Fire,
-    BossHit,
+    ReaperRise,
+    VultureDive,
+    PlantSpit,
+    NinjaFlight,
+    PigmanGrunt,
+    ChestRise,
+    BossWake,
+    BossFire,
+    BossDie,
     Clear,
     GameOver,
 }
@@ -246,7 +257,7 @@ impl Game {
                     self.checkpoint = 0;
                     self.player.weapon = Weapon::Lance;
                     self.reset_stage();
-                    self.events.push(Event::Start);
+                    self.events.extend([Event::Start, Event::Appear]);
                     self.enter(Phase::Ready);
                 }
             }
@@ -322,7 +333,7 @@ impl Game {
             level: &self.level,
             blocks: &self.blocks,
         };
-        let was_grounded = self.player.grounded();
+        let (was_grounded, was_alive) = (self.player.grounded(), self.player.alive());
         // Ignore the button when too many weapons are in flight.
         let mut pressed = pressed;
         if self.shots.len() >= Shot::limit(self.player.weapon) {
@@ -334,6 +345,9 @@ impl Game {
         }
         if was_grounded && self.player.body.vy > 0 {
             self.events.push(Event::Jump);
+        }
+        if !was_grounded && was_alive && self.player.grounded() && self.phase == Phase::Play {
+            self.events.push(Event::Land);
         }
         let limit = self.size.0 - 8;
         self.player.body.x = self.player.body.x.clamp(crate::px(8), crate::px(limit));
@@ -422,17 +436,14 @@ impl Game {
             target: self.player.body.px(),
             camera: self.camera,
             rng: &mut self.rng,
+            events: &mut self.events,
             spawned: Vec::new(),
         };
         for (a, _) in &mut self.actors {
             a.step(&mut world);
         }
         if let Some(boss) = &mut self.boss {
-            let before = world.spawned.len();
-            boss.step(world.target, &mut world.spawned);
-            if boss.fighting() && world.spawned.len() > before {
-                self.events.push(Event::Fire);
-            }
+            boss.step(&mut world);
         }
         let spawned = world.spawned;
         self.actors.retain(|(a, _)| !a.remove);
@@ -449,6 +460,7 @@ impl Game {
             target: self.player.body.px(),
             camera: self.camera,
             rng: &mut self.rng,
+            events: &mut self.events,
             spawned: Vec::new(),
         };
         for shot in &mut self.shots {
@@ -463,12 +475,8 @@ impl Game {
                     && a.target()
                         .is_some_and(|t| overlap(a.body.px(), t, at, bounds))
             });
-            if let Some(damaged) = struck {
-                self.events.push(if damaged {
-                    Event::BossHit
-                } else {
-                    Event::Clang
-                });
+            if struck.is_some() {
+                world.events.push(Event::Clang);
             } else if let Some((actor, slot)) = hit {
                 let killed = actor.damage(&mut world);
                 if killed {
@@ -477,7 +485,7 @@ impl Game {
                 if let (true, Some(slot)) = (actor.remove, *slot) {
                     self.slots[slot] = Slot::Killed;
                 }
-                self.events.push(if actor.remove {
+                world.events.push(if actor.remove {
                     Event::Kill
                 } else {
                     Event::Clang
@@ -569,6 +577,7 @@ impl Game {
                 self.enter(Phase::GameOver);
             } else {
                 self.reset_stage();
+                self.events.push(Event::Appear);
                 self.enter(Phase::Ready);
             }
             return;

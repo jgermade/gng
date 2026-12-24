@@ -3,7 +3,8 @@
 //!
 //! The module is single threaded and each function borrows the state only while it runs.
 
-use gng_core::{Game, Input};
+use gng_audio::Player;
+use gng_core::{Event, Game, Input, Phase};
 use gng_render::Frame;
 use gng_rom::Rom;
 use std::cell::RefCell;
@@ -13,8 +14,11 @@ struct State {
     /// Scratch buffer that JavaScript fills with the ZIP file.
     upload: Vec<u8>,
     message: String,
-    events: Vec<u8>,
+    sounds: Vec<u8>,
     game: Option<Game>,
+    player: Option<Player>,
+    /// Left channel followed by right channel.
+    audio: Vec<f32>,
     frame: Frame,
 }
 
@@ -63,22 +67,97 @@ pub extern "C" fn message_len() -> usize {
     with(|s| s.message.len())
 }
 
+/// Sound numbers of the original game: below 32 are songs, from 32 on effects.
+const FIRST_EFFECT: u8 = 32;
+const SILENCE: u8 = 0xF0;
+
+fn sound(event: Event) -> u8 {
+    match event {
+        // Measured, except where noted.
+        Event::Start => 0x4C,
+        Event::Appear => 0x0C,
+        Event::Jump => 0x3D,
+        Event::Land => 0x3E,
+        Event::Throw => 0x30,
+        Event::Clang => 0x36,
+        Event::Kill => 0x4F,
+        Event::Hurt => 0x67,
+        Event::Die => 0x08,
+        // Not found in the original yet: borrowed from inserting a coin.
+        Event::Pickup => 0x4C,
+        Event::ReaperRise => 0x4E,
+        Event::VultureDive => 0x45,
+        Event::PlantSpit => 0x52,
+        Event::NinjaFlight => 0x54,
+        Event::PigmanGrunt => 0x68,
+        Event::ChestRise => 0x50,
+        Event::BossWake => 0x0D,
+        Event::BossFire => 0x58,
+        Event::BossDie => 0x57,
+        Event::Clear => 0x02,
+        // Not found either: the original map screen tune.
+        Event::GameOver => 0x0A,
+    }
+}
+
 /// Advances one frame with the given buttons (see `gng_core::Input`).
-/// Returns how many events happened.
+/// Returns how many sounds to play, found at [`sounds_ptr`].
 #[no_mangle]
 pub extern "C" fn step(buttons: u32) -> usize {
     with(|s| {
         let Some(game) = &mut s.game else { return 0 };
+        let playing = game.phase() != Phase::Title;
         game.step(Input(buttons as u8));
-        s.events.clear();
-        s.events.extend(game.events().iter().map(|e| *e as u8));
-        s.events.len()
+        s.sounds.clear();
+        if playing && game.phase() == Phase::Title {
+            s.sounds.push(SILENCE);
+        }
+        s.sounds.extend(game.events().iter().map(|e| sound(*e)));
+        s.sounds.len()
     })
 }
 
 #[no_mangle]
-pub extern "C" fn events_ptr() -> *const u8 {
-    with(|s| s.events.as_ptr())
+pub extern "C" fn sounds_ptr() -> *const u8 {
+    with(|s| s.sounds.as_ptr())
+}
+
+/// Prepares a separate instance of the module to play sound only, from the uploaded ZIP.
+#[no_mangle]
+pub extern "C" fn audio_load(sample_rate: f64) -> u32 {
+    with(|s| {
+        let upload = std::mem::take(&mut s.upload);
+        s.player = gng_rom::sound_from_zip(&upload)
+            .ok()
+            .map(|rom| Player::new(rom, sample_rate));
+        u32::from(s.player.is_some())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn audio_play(sound: u32) {
+    with(|s| {
+        let Some(player) = &mut s.player else { return };
+        match sound as u8 {
+            SILENCE => player.stop_song(),
+            song @ ..FIRST_EFFECT => player.play_song(song),
+            effect => player.play_effect(effect - FIRST_EFFECT),
+        }
+    })
+}
+
+/// Produces `count` samples per channel and returns the address of the left channel, as
+/// 32-bit floats; the right channel follows it.
+#[no_mangle]
+pub extern "C" fn audio_render(count: usize) -> *const f32 {
+    with(|s| {
+        s.audio.resize(count * 2, 0.0);
+        let (left, right) = s.audio.split_at_mut(count);
+        if let Some(player) = &mut s.player {
+            player.render(left, right);
+        }
+        s.audio.as_ptr()
+    })
 }
 
 /// Draws the current state and returns the address of the RGBA pixels.

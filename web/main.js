@@ -1,4 +1,5 @@
 import { loadEngine, WIDTH, HEIGHT } from './engine.js';
+import { createAudio } from './audio.js';
 import { createInput } from './input.js';
 import { forget, recall, remember } from './store.js';
 
@@ -10,6 +11,9 @@ const input = createInput($('touch'));
 const context = $('screen').getContext('2d');
 const image = new ImageData(WIDTH, HEIGHT);
 let paused = false;
+let muted = false;
+// Stays null where audio is not available: the game works without it.
+let audio = null;
 
 function run(game) {
   let last = performance.now();
@@ -23,7 +27,8 @@ function run(game) {
     let stepped = false;
     // Half a millisecond of slack keeps 60 Hz screens at exactly one step per refresh.
     while (pending >= FRAME_MS - 0.5) {
-      game.step(input.read());
+      const sounds = game.step(input.read());
+      audio?.play(sounds);
       pending -= FRAME_MS;
       stepped = true;
     }
@@ -38,6 +43,7 @@ function run(game) {
 async function start(bytes) {
   const game = await engine;
   game.load(bytes);
+  audio = await createAudio(game.module, bytes).catch(() => null);
   $('loader').hidden = true;
   $('game').hidden = false;
   $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
@@ -59,6 +65,7 @@ async function pick(file) {
 
 function setPaused(value) {
   paused = value;
+  audio?.pause(paused);
   $('pause').textContent = paused ? 'Resume' : 'Pause';
 }
 
@@ -71,6 +78,12 @@ addEventListener('drop', (e) => {
   if (!$('loader').hidden) pick(e.dataTransfer.files[0]);
 });
 $('pause').addEventListener('click', () => { setPaused(!paused); $('screen').focus(); });
+$('mute').addEventListener('click', () => {
+  muted = !muted;
+  audio?.mute(muted);
+  $('mute').textContent = muted ? 'Unmute' : 'Mute';
+  $('screen').focus();
+});
 addEventListener('keydown', (e) => { if (e.code === 'KeyP' && !e.repeat) setPaused(!paused); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 $('forget').addEventListener('click', async () => { await forget(); location.reload(); });

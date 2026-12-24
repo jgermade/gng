@@ -2,7 +2,8 @@
 //! breathes fire with it. Arm poses and part offsets were measured from the original.
 
 use crate::{
-    actors::{Actor, Kind},
+    actors::{Actor, Kind, World},
+    game::Event,
     physics::{bounds, overlap, Body},
     stage1, Image, Sprite,
 };
@@ -15,7 +16,7 @@ const FREE_ARM: u32 = 0x2_3A8E;
 const TAIL: u32 = 0x2_3CCC;
 const HEAD: u32 = 0x2_14E2;
 const FLOOR_Y: i32 = 112;
-const HEALTH: u8 = 12;
+const HEALTH: u8 = 20;
 
 /// Poses of the arm that holds the head: arm frame, head position relative to the hips and
 /// head frame. Ordered from the head held high to the head near the ground.
@@ -72,7 +73,8 @@ impl Boss {
         }
     }
 
-    pub fn fighting(&self) -> bool {
+    #[cfg(test)]
+    fn fighting(&self) -> bool {
         self.state == State::Fighting
     }
 
@@ -91,7 +93,8 @@ impl Boss {
         (x + dx, y + dy)
     }
 
-    pub fn step(&mut self, target: (i32, i32), spawned: &mut Vec<Actor>) {
+    pub fn step(&mut self, w: &mut World) {
+        let target = w.target;
         self.time += 1;
         self.flash = self.flash.saturating_sub(1);
         match self.state {
@@ -101,13 +104,17 @@ impl Boss {
                     if self.time > 60 {
                         self.state = State::Fighting;
                         self.time = 0;
+                        w.events.push(Event::BossWake);
                     }
                 } else {
                     self.time = 0;
                 }
             }
-            State::Fighting => self.fight(target, spawned),
+            State::Fighting => self.fight(w),
             State::Dying => {
+                if self.time == 1 {
+                    w.events.push(Event::BossDie);
+                }
                 if self.time.is_multiple_of(8) && self.time < 140 {
                     // Scatter explosions over the body without needing randomness.
                     let (x, y) = self.body.px();
@@ -118,7 +125,8 @@ impl Boss {
                         last: 42,
                         ticks: 4,
                     };
-                    spawned.push(Actor::new(
+                    w.events.push(Event::BossFire);
+                    w.spawned.push(Actor::new(
                         boom,
                         x - 48 + k * 37 % 90,
                         y - 40 + k * 53 % 100,
@@ -128,14 +136,17 @@ impl Boss {
         }
     }
 
-    fn fight(&mut self, target: (i32, i32), spawned: &mut Vec<Actor>) {
+    fn fight(&mut self, w: &mut World) {
+        let target = w.target;
         let (x, _) = self.body.px();
         if self.breath > 0 {
             self.breath -= 1;
             if self.breath == 30 {
                 let (hx, hy) = self.head();
                 let diagonal = self.pose < 3;
-                spawned.push(Actor::new(Kind::Fireball { diagonal }, hx - 8, hy - 8));
+                w.events.push(Event::BossFire);
+                w.spawned
+                    .push(Actor::new(Kind::Fireball { diagonal }, hx - 8, hy - 8));
             }
             return;
         }
@@ -251,11 +262,31 @@ impl Boss {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{physics::Terrain, Rng};
+
+    /// Steps the boss with Arthur at `x` and returns what it creates.
+    fn step(boss: &mut Boss, x: i32) -> Vec<Actor> {
+        let level = crate::physics::tests::level();
+        let terrain = Terrain {
+            level: &level,
+            blocks: &[],
+        };
+        let mut world = World {
+            terrain: &terrain,
+            target: (x, 78),
+            camera: (0, 0),
+            rng: &mut Rng::new(1),
+            events: &mut Vec::new(),
+            spawned: Vec::new(),
+        };
+        boss.step(&mut world);
+        world.spawned
+    }
 
     fn awake() -> Boss {
         let mut b = Boss::new();
         for _ in 0..70 {
-            b.step((5100, 78), &mut Vec::new());
+            step(&mut b, 5100);
         }
         assert!(b.fighting());
         b
@@ -265,7 +296,7 @@ mod tests {
     fn sleeps_until_arthur_comes_close() {
         let mut b = Boss::new();
         for _ in 0..500 {
-            b.step((4900, 78), &mut Vec::new());
+            step(&mut b, 4900);
         }
         assert!(!b.fighting());
         assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4)), None);
@@ -278,11 +309,11 @@ mod tests {
         assert_eq!(b.health, HEALTH);
         while b.health > 0 {
             assert_eq!(b.struck(b.head(), bounds(0, 0, 4, 4)), Some(true));
-            b.step((5000, 78), &mut Vec::new());
+            step(&mut b, 5000);
         }
         assert!(!b.fighting() && !b.defeated());
         for _ in 0..200 {
-            b.step((5000, 78), &mut Vec::new());
+            step(&mut b, 5000);
         }
         assert!(b.defeated());
     }
@@ -292,7 +323,7 @@ mod tests {
         let mut b = awake();
         let mut spawned = Vec::new();
         for _ in 0..900 {
-            b.step((4950, 78), &mut spawned);
+            spawned.extend(step(&mut b, 4950));
         }
         let fire = |d| {
             spawned

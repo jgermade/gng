@@ -399,7 +399,9 @@ impl Game {
         self.placements = stage.map_or(Vec::new(), |s| s.placements.to_vec());
         match self.level_index {
             0 => self.placements = stage1::placements(&self.rom, &self.level),
-            stage4::LEVEL => self.placements.extend(stage4::placements(&self.rom)),
+            stage4::LEVEL => self
+                .placements
+                .extend(stage4::placements(&self.rom, &self.level)),
             _ => {}
         }
         self.haunts.clear();
@@ -667,7 +669,7 @@ impl Game {
                     rise: 0,
                     carry: 0,
                 }),
-                Kind::Chest if a.stage > 0 => self.blocks.push(Block {
+                Kind::Chest => self.blocks.push(Block {
                     left: x - 14,
                     right: x + 14,
                     bottom: y - 16,

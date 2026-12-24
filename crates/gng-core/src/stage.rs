@@ -1,6 +1,10 @@
 //! What the implemented stages have in common.
 
-use crate::{actors::Kind, physics::Block, stage1, stage2, stage3, stage4};
+use crate::{
+    actors::Kind,
+    physics::{Block, Terrain},
+    stage1, stage2, stage3, stage4,
+};
 use gng_rom::Rom;
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +88,30 @@ pub fn objects(rom: &Rom, list: std::ops::Range<u32>) -> impl Iterator<Item = Ob
         group = entries + 10 * count;
     }
     found.into_iter()
+}
+
+/// The point that makes a chest rise, from its parameter in the list. The chest rests on the
+/// highest side of the first slope under `from`.
+pub fn bait(object: &Object, terrain: &Terrain, from: i32) -> Kind {
+    /// Height of the center of a chest over the ground.
+    const STANDS: i32 = 16;
+    let look = object.look >> 8;
+    let across = match look & 0x0F {
+        1 => -80,
+        2 => 100,
+        3 => -100,
+        7 => -60,
+        _ => 80,
+    };
+    let ground = [-14, 0, 14]
+        .into_iter()
+        .filter_map(|dx| terrain.surface(object.x + across + dx, from, 0, 200))
+        .max();
+    let up = ground.map_or(0, |ground| ground + STANDS - object.y);
+    Kind::Bait {
+        shift: (across, up),
+        low: look & 0x80 != 0,
+    }
 }
 
 /// The solid boxes in one of those lists, from their types and the addresses of their sizes.

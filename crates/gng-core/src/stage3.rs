@@ -158,6 +158,15 @@ const fn clam(far: bool) -> Kind {
 const fn jaws(look: u8) -> Kind {
     Kind::Jaws { look }
 }
+/// Points that make a chest rise this far from them. Arthur must be nearer to the low ones.
+const fn chest(across: i32, up: i32) -> Kind {
+    let shift = (across, up);
+    Kind::Bait { shift, low: false }
+}
+const fn low_chest(across: i32) -> Kind {
+    let shift = (across, 0);
+    Kind::Bait { shift, low: true }
+}
 const fn tongue(lick: Lick) -> Kind {
     Kind::Tongue { lick }
 }
@@ -168,9 +177,10 @@ const PLACEMENTS: [Placement; 58] = [
     at(knight(3), 320, 576), at(knight(4), 192, 672), at(knight(5), 408, 816),
     at(knight(6), 248, 852), at(knight(7), 432, 952), at(knight(8), 200, 968),
     at(knight(9), 400, 1136),
-    at(Kind::Chest, 304, 368), at(Kind::Chest, 176, 624), at(Kind::Chest, 400, 624),
-    at(Kind::Chest, 224, 912), at(Kind::Chest, 600, 1200), at(Kind::Chest, 2090, 1650),
-    at(Kind::Chest, 2592, 1640), at(Kind::Chest, 2788, 1624), at(Kind::Chest, 3432, 1608),
+    at(chest(0, 90), 304, 368), at(chest(0, 90), 176, 624), at(chest(0, 90), 400, 624),
+    at(chest(0, 90), 224, 912), at(chest(0, 70), 600, 1200), at(low_chest(100), 2090, 1650),
+    at(low_chest(80), 2592, 1640), at(chest(100, 0), 2788, 1624),
+    at(chest(-80, 0), 3432, 1608),
     at(Kind::Slab, 320, 992), at(Kind::Slab, 400, 1008), at(Kind::Slab, 1552, 1504),
     at(Kind::Stump, 1200, 1328), at(Kind::Stump, 1200, 1360), at(Kind::Stump, 1200, 1392),
     at(clam(false), 704, 1168), at(clam(false), 752, 1232), at(clam(false), 784, 1200),

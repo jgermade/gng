@@ -3,7 +3,7 @@
 use crate::{
     actors::Kind,
     physics::Terrain,
-    stage::{at, objects, Ending, Placement, Stage},
+    stage::{at, bait, objects, Ending, Placement, Stage},
 };
 use gng_rom::{Level, Rom};
 
@@ -91,20 +91,15 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
                 settle(STANDS + 3);
                 Kind::Pigman
             }
-            0x0B02 => Kind::Bait {
-                shift: match look & 0x0F {
-                    1 => -80,
-                    2 => 100,
-                    _ => 80,
-                },
-                low: look & 0x80 != 0,
-                // Two of them rise on a floor under the one where Arthur walks.
-                under: match x {
-                    3772 => 60,
-                    4196 => 150,
-                    _ => 0,
-                },
-            },
+            0x0B02 => {
+                let from = match x {
+                    // Two of them rise on a floor under the one where Arthur walks.
+                    3772 => y - 60,
+                    4196 => y - 150,
+                    _ => y + 16,
+                };
+                bait(&object, &terrain, from)
+            }
             _ => return None,
         };
         Some(at(kind, x, y))

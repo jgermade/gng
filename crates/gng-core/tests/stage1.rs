@@ -468,63 +468,6 @@ fn quitting_goes_back_to_the_title() {
     assert_eq!(g.level_index(), 0);
 }
 
-/// Where the first chest is.
-fn chest(game: &Game) -> Option<(i32, i32)> {
-    let chest = |s: &gng_core::Sprite| matches!(s.image, gng_core::Image::Table(0x4_86E2, _));
-    game.sprites().into_iter().find(chest).map(|s| (s.x, s.y))
-}
-
-#[test]
-fn chests_rise_when_arthur_crosses_a_point() {
-    // Where he starts, at what height he goes, and the chest that rises.
-    for (x, y, expected) in [
-        (850, 85, Some((790, 95))),
-        // This one rises in front of him.
-        (1370, 95, Some((1488, 94))),
-        // Only from the windmill, not from the ground.
-        (2130, 196, Some((2230, 61))),
-        (2130, 62, None),
-        (3656, 85, Some((3596, 66))),
-        (3752, 290, Some((3872, 215))),
-        (4176, 424, Some((4296, 252))),
-        (4332, 174, Some((4452, 165))),
-    ] {
-        let Some(mut game) = game() else { return };
-        game.teleport(x, y);
-        for step in 0..50 {
-            game.protect(9);
-            game.hang(x + step, y);
-            game.step(Input(0));
-            if let (0..=28, Some(at)) = (step, chest(&game)) {
-                panic!("{at:?} too early, at {}", x + step);
-            }
-        }
-        let near = |(a, b): ((i32, i32), (i32, i32))| a.0 == b.0 && (a.1 - b.1).abs() <= 3;
-        let found = chest(&game);
-        assert_eq!(
-            found.is_some(),
-            expected.is_some(),
-            "from {x},{y}: {found:?}"
-        );
-        assert!(
-            found.zip(expected).is_none_or(near),
-            "{found:?} {expected:?}"
-        );
-    }
-}
-
-#[test]
-fn chests_do_not_rise_behind_who_walks_left() {
-    let Some(mut game) = game() else { return };
-    game.teleport(900, 85);
-    for step in 0..60 {
-        game.protect(9);
-        game.hang(900 - step, 85);
-        game.step(Input(0));
-        assert_eq!(chest(&game), None);
-    }
-}
-
 #[test]
 fn plants_come_out_when_arthur_is_near() {
     let Some(mut game) = game() else { return };

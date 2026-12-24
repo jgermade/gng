@@ -110,16 +110,25 @@ const LEVEL: Kind = Kind::Trap { look: 4 };
 const fn column(look: u16) -> Kind {
     Kind::Column { look }
 }
+/// A point that makes a chest rise this far from it.
+const fn chest(across: i32, up: i32) -> Kind {
+    Kind::Bait {
+        shift: (across, up),
+        low: true,
+    }
+}
 const FURNACE: Kind = Kind::Furnace { rises: true };
 
 #[rustfmt::skip]
-const PLACEMENTS: [Placement; 57] = [
+const PLACEMENTS: [Placement; 60] = [
     at(Kind::Pillar, 792, 152),
     at(SMOKE, 424, 232), at(SMOKE, 456, 171), at(SMOKE, 488, 168), at(SMOKE, 2944, 432),
     at(SMOKE, 2984, 392), at(SMOKE, 3000, 432), at(SMOKE, 3064, 384), at(SMOKE, 3096, 440),
     at(SMOKE, 3328, 400), at(SMOKE, 3576, 464), at(SMOKE, 3664, 400), at(SMOKE, 3712, 432),
-    at(Kind::Chest, 992, 153), at(Kind::Chest, 2576, 306), at(Kind::Chest, 5229, 369),
-    at(Kind::Chest, 5696, 357),
+    at(chest(-100, -73), 684, 208), at(chest(-100, -11), 1092, 164),
+    at(chest(-100, -47), 2676, 353), at(chest(-100, 45), 4421, 308),
+    at(chest(80, -105), 4748, 432), at(chest(80, 13), 5149, 356),
+    at(chest(-100, -49), 5796, 406),
     at(rope(0), 1616, 294), at(rope(1), 1840, 256), at(rope(2), 1872, 304),
     at(rope(6), 1840, 302), at(rope(3), 2032, 328), at(rope(6), 1968, 328),
     at(rope(4), 2352, 320), at(rope(6), 2384, 300), at(rope(6), 2416, 296),

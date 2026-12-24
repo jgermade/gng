@@ -143,12 +143,10 @@ pub enum Kind {
     Tomb {
         wait: u32,
     },
-    /// Invisible. When Arthur goes over it to the right, a chest rises this far from it.
+    /// Invisible. When Arthur goes over it, a chest rises this far from it.
     Bait {
-        shift: i32,
-        /// How far below to look for the ground of the chest.
-        under: i32,
-        /// Arthur must be at its height.
+        shift: (i32, i32),
+        /// Arthur must be nearer to its height.
         low: bool,
     },
     /// Falls off the first guardian when it wakes up: stones, or dust.
@@ -417,8 +415,6 @@ const REAPER_SINK: [(u16, u32); 7] = [
     (14, 13),
     (11, 13),
 ];
-/// Height of the center of a chest over the ground.
-const CHEST_STANDS: i32 = 16;
 /// Reapers can be hit once they are this far out of the ground, or until this far into it.
 const REAPER_OUT: usize = 4;
 const REAPER_IN: usize = 3;
@@ -783,7 +779,7 @@ impl Actor {
             Kind::Reaper { stone } => self.reaper(w, stone, dx),
             Kind::Lurker { stone, wait } => self.lurk(w, stone, wait),
             Kind::Tomb { .. } => {}
-            Kind::Bait { shift, under, low } => self.bait(w, (shift, under), low),
+            Kind::Bait { shift, low } => self.bait(w, shift, low),
             Kind::Crumb { dust } => self.crumble(dust),
             Kind::Vulture => self.vulture(w, dx),
             Kind::Fire => self.fire(w, dx),
@@ -841,14 +837,7 @@ impl Actor {
                 self.remove |= self.time > 60;
             }
             Kind::Chest => {
-                if self.stage == 0 {
-                    // Rises from the ground once Arthur has gone past it.
-                    if (80..200).contains(&dx) {
-                        self.show_chest(w);
-                    }
-                } else {
-                    self.frame = (self.time / 6).min(5) as u16 + u16::from(self.health == 1);
-                }
+                self.frame = (self.time / 6).min(5) as u16 + u16::from(self.health == 1);
             }
             Kind::Item(item) => {
                 w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x20);
@@ -1015,36 +1004,23 @@ impl Actor {
         }
     }
 
-    fn show_chest(&mut self, w: &mut World) {
-        w.events.push(Event::ChestRise);
-        // What it holds depends on how many came before.
-        self.age = *w.chests;
-        *w.chests += 1;
-        self.enter(1);
-    }
-
-    fn bait(&mut self, w: &mut World, (shift, under): (i32, i32), low: bool) {
+    fn bait(&mut self, w: &mut World, shift: (i32, i32), low: bool) {
         /// Half of its width.
         const REACH: i32 = 10;
         let (x, y) = self.body.px();
         let heights = if low { -16..=32 } else { -40..=56 };
         if (w.target.0 - x).abs() <= REACH {
-            // Arthur is on it: `stage` remembers it until he leaves.
+            // Arthur is on it: `stage` remembers it until he leaves by any side.
             self.stage = u8::from(heights.contains(&(w.target.1 - y)));
-        } else if self.stage == 1 && w.target.0 < x {
-            self.stage = 0;
         } else if self.stage == 1 {
-            let (x, y) = (x + shift, y - under);
-            // It rests on the highest side of the slope.
-            let sides = [-14, 0, 14].into_iter();
-            let ground = sides
-                .filter_map(|dx| w.terrain.surface(x + dx, y, 16, 200))
-                .max()
-                .unwrap_or(y);
             self.kind = Kind::Chest;
             self.health = 3;
-            self.body = Body::at(x, ground + CHEST_STANDS);
-            self.show_chest(w);
+            self.body = Body::at(x + shift.0, y + shift.1);
+            w.events.push(Event::ChestRise);
+            // What it holds depends on how many came before.
+            self.age = *w.chests;
+            *w.chests += 1;
+            self.enter(1);
         }
     }
 
@@ -1465,7 +1441,6 @@ impl Actor {
             Kind::Plank => table::PLANK,
             Kind::Ninja(_) => table::NINJA,
             Kind::Pigman | Kind::Vomit => table::PIGMAN,
-            Kind::Chest if self.stage == 0 => return None,
             Kind::Chest => table::CHEST,
             Kind::Item(Item::Armor(Armor::Gold)) => table::GOLD_ARMOR,
             Kind::Item(Item::Armor(_)) => table::STEEL_ARMOR,

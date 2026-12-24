@@ -4,9 +4,9 @@
 use crate::{
     actors::Kind,
     physics::{Block, Terrain},
-    stage::{at, boxes, objects, Ending, Placement, Stage},
+    stage::{at, bait, boxes, objects, Ending, Placement, Stage},
 };
-use gng_rom::Rom;
+use gng_rom::{Level, Rom};
 
 /// Its number in the ROM.
 pub const LEVEL: usize = 5;
@@ -192,13 +192,26 @@ const FLOWERS: [Placement; 8] = [
 ];
 
 /// Everything else is in the list of objects of the ROM.
-pub fn placements(rom: &Rom) -> Vec<Placement> {
+pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
+    let walls = walls(rom);
+    let terrain = Terrain {
+        level,
+        blocks: &walls,
+    };
     let listed = objects(rom, OBJECTS).filter_map(|object| {
         let look = (object.look >> 8) as u8;
         let kind = match object.kind {
             0x0403 => Kind::Reaper { stone: false },
             0x041F => Kind::Reaper { stone: true },
-            0x0B1C | 0x0B1D => Kind::Chest,
+            // This one rises over the head of a face.
+            0x0B1D if object.x == 1536 => Kind::Bait {
+                shift: (-80, -23),
+                low: true,
+            },
+            0x0B1C | 0x0B1D => {
+                let above = if object.x == 1920 { 0 } else { 40 };
+                bait(&object, &terrain, object.y + above)
+            }
             0x0F15 => Kind::Caterpillar,
             0x0F16 => Kind::Moray {
                 slides: look & 1 == 1,

@@ -31,9 +31,23 @@ pub fn walls(rom: &Rom) -> Vec<Block> {
     boxes(rom, OBJECTS, &WALLS)
 }
 
+/// Two titans keep closed the way out of their room, on the balcony.
+const GUARDED_ROOM: std::ops::Range<i32> = 1300..1700;
+const GUARDED_WAY: i32 = 1672;
+
+pub fn is_guard(placement: &Placement) -> bool {
+    matches!(placement.kind, Kind::Titan { .. }) && GUARDED_ROOM.contains(&placement.x)
+}
+
+pub fn is_guarded(wall: &Block) -> bool {
+    (wall.left..wall.right).contains(&GUARDED_WAY)
+}
+
 /// The view stops before the end of the map, and goes this far over its top.
 pub const CAMERA_END: i32 = 3294;
 pub const CAMERA_OVER: i32 = 16;
+/// How far below Arthur the camera looks.
+pub const CAMERA_OFFSET: i32 = 82;
 
 /// Where Arthur wakes the boss up, and the part of the room that it uses.
 pub const BOSS_TRIGGER: i32 = 3268;

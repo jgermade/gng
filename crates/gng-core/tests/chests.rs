@@ -6,8 +6,9 @@ use gng_rom::{level::PLAYABLE_LEVELS, Rom};
 /// Level in the ROM, point that Arthur crosses, and the chest that rises in the original.
 type Case = (usize, (i32, i32), (i32, i32));
 
+// The one of (1304, 968) in the last stage is missing, because a demon stands there.
 #[rustfmt::skip]
-const CASES: [Case; 32] = [
+const CASES: [Case; 41] = [
     (0, (870, 72), (790, 95)), (0, (1388, 100), (1488, 94)), (0, (2150, 196), (2230, 61)),
     (0, (3676, 80), (3596, 66)), (0, (3772, 288), (3872, 215)), (0, (4196, 424), (4296, 252)),
     (0, (4352, 174), (4452, 165)),
@@ -21,6 +22,10 @@ const CASES: [Case; 32] = [
     (5, (1536, 1976), (1456, 1953)), (5, (1920, 1904), (1860, 1863)), (5, (2776, 1856), (2876, 1831)),
     (5, (2976, 1800), (2916, 1790)), (5, (3040, 1696), (3140, 1642)), (5, (3008, 1392), (2928, 1412)),
     (5, (3024, 1120), (2924, 1056)),
+    (7, (112, 80), (212, 73)), (7, (952, 208), (852, 177)), (7, (624, 336), (704, 329)),
+    (7, (592, 504), (512, 497)), (7, (1056, 712), (976, 673)),
+    (7, (1960, 1224), (1880, 1217)), (7, (2432, 1328), (2532, 1363)), (7, (2648, 1496), (2568, 1476)),
+    (7, (2880, 1632), (2980, 1649)),
 ];
 
 fn game(level: usize) -> Option<Game> {
@@ -58,7 +63,7 @@ fn cross(game: &mut Game, (x, y): (i32, i32), dir: i32) -> Option<(i32, (i32, i3
 
 #[test]
 fn chests_rise_when_arthur_crosses_a_point() {
-    for level in [0, 1, 3, 5] {
+    for level in [0, 1, 3, 5, 7] {
         let Some(mut game) = game(level) else { return };
         for (_, point, expected) in CASES.into_iter().filter(|c| c.0 == level) {
             for dir in [1, -1] {

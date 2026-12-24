@@ -533,8 +533,7 @@ impl Actor {
             devil::PERCHED if self.kind == (Kind::Devil { perched: false }) => {
                 self.frame = 15;
                 if dx.abs() < DEVIL_WAKES && dy.abs() < DEVIL_WAKES {
-                    w.events.push(Event::DevilLaughs);
-                    self.enter(devil::TAKES_OFF);
+                    self.enter(devil::LEAPS);
                 }
             }
             devil::PERCHED => {
@@ -552,8 +551,9 @@ impl Actor {
             devil::LEAPS => {
                 self.frame = if self.time < 10 { 18 } else { flap };
                 if self.time == 10 {
-                    self.right = true;
-                    (self.body.vx, self.body.vy) = (768, 720);
+                    // Those of the fifth stage get away from Arthur.
+                    self.right = self.kind != (Kind::Devil { perched: false }) || dx <= 0;
+                    (self.body.vx, self.body.vy) = (self.side() * 768, 720);
                 } else if self.time > 10 {
                     self.body.vy = (self.body.vy - 48).max(-1024);
                     self.body.advance();

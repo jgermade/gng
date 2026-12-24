@@ -448,7 +448,7 @@ impl Game {
                 };
                 (low, high, stage2::CAMERA_OFFSET)
             }
-            stage5::LEVEL => (0, top + stage5::CAMERA_OVER, 128),
+            stage5::LEVEL => (0, top + stage5::CAMERA_OVER, stage5::CAMERA_OFFSET),
             stage4::LEVEL if x < stage4::FOREST_END => (stage4::FOREST_CAMERA, top, 128),
             stage4::LEVEL if stage4::is_lake(x, self.player.body.px().1) => (0, 0, 128),
             _ => match self.floor.map(|f| f.camera()) {
@@ -711,8 +711,16 @@ impl Game {
         }
         self.blocks.extend(self.bridge.map(stage4::bridge));
         let (cx, cy) = self.camera;
+        // One wall of the fifth stage stays while a titan of that room is alive.
+        let guards = self.placements.iter().zip(&self.slots);
+        let closed = self.level_index == stage5::LEVEL
+            && guards
+                .into_iter()
+                .any(|(p, slot)| stage5::is_guard(p) && *slot != Slot::Killed);
+        let opens = self.level_index == stage5::LEVEL && !closed;
         self.blocks.extend(self.walls.iter().filter(|b| {
-            (cx - 160..cx + SCREEN_W + 160).contains(&((b.left + b.right) / 2))
+            !(opens && stage5::is_guarded(b))
+                && (cx - 160..cx + SCREEN_W + 160).contains(&((b.left + b.right) / 2))
                 && b.top > cy - 64
                 && b.bottom < cy + 360
         }));

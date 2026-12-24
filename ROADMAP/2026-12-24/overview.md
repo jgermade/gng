@@ -24,7 +24,8 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 7b | Stage 3, with its boss | Done, waiting for the owner's review |
 | 7c | Stage 4, with its boss | Done, waiting for the owner's review |
 | 7d | Pause menu, with settings and keys | Done, waiting for the owner's review |
-| 7e | Stage 5, with its boss | Next |
+| 7e | Stage 5, with its boss | Done, waiting for the owner's review |
+| 7f | Last boss (level 9 of the ROM) | Pending |
 | 8 | Story, ranking, demonstration, continue, second loop and ending (title, opening scene and map are done) | Pending |
 
 ### Gaps of stage 1 (milestone 5)
@@ -35,7 +36,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 
 ## Schedule
 
-Milestones 1 to 6 and stages 2 to 4 were done on 2026-12-24. The remaining lengths are placeholders that show
+Milestones 1 to 6 and stages 2 to 5 were done on 2026-12-24. The remaining lengths are placeholders that show
 order and relative size, not commitments: nothing has been measured to estimate them.
 
 ```mermaid
@@ -53,7 +54,8 @@ gantt
     Stage 3                        :done, m7b, 2026-12-24, 1d
     Pause menu                     :done, m7d, 2026-12-24, 1d
     Stage 4                        :done, m7c, 2026-12-24, 1d
-    Stage 5                        :m7, after r1, 3d
+    Stage 5                        :done, m7e, 2026-12-24, 1d
+    Last boss                      :m7, after r1, 2d
     Screens, second loop, ending   :m8, after m7, 4d
 ```
 
@@ -63,4 +65,4 @@ gantt
   the remaining work.
 - **Rights.** The game and its assets belong to their owner. The repository must stay free of
   them, and publishing the port, even without assets, deserves thought first.
-- **Special stage mechanics** of stage 5 will need engine work.
+- **The last boss** uses mechanics that have not been studied yet.

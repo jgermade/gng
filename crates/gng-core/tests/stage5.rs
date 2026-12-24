@@ -1,0 +1,235 @@
+//! Plays the fifth stage with the real ROM, given by the `GNG_ROM` environment variable.
+//! Without it these tests are skipped, because the ROM cannot be part of the repository.
+
+use gng_core::{Event, Game, Image, Input, Phase};
+use gng_rom::Rom;
+
+const LEVEL: usize = 7;
+const DEMON: u32 = 0x4_1BBE;
+const TITAN: u32 = 0x2_44D8;
+
+fn game() -> Option<Game> {
+    let Some(path) = std::env::var_os("GNG_ROM") else {
+        eprintln!("skipped: set GNG_ROM to the path of the ROM set");
+        return None;
+    };
+    let zip = std::fs::read(path).expect("GNG_ROM must be readable");
+    let mut game = Game::new(Rom::from_zip(&zip).expect("GNG_ROM must be a valid set"));
+    while game.level_index() != LEVEL {
+        game.step(Input(0));
+        game.step(Input(Input::RIGHT));
+    }
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    while game.phase() != Phase::Play {
+        game.step(Input(0));
+    }
+    Some(game)
+}
+
+/// Parts of the way through the castle.
+enum Part {
+    /// Walks to an x.
+    To(i32),
+    /// Climbs the ladder at an x until this height.
+    Up(i32, i32),
+    /// Jumps to one side from where it is, and goes on to an x.
+    Leap(i32),
+}
+use Part::{Leap, To, Up};
+
+/// Follows the way and returns the frames that it took.
+fn follow(g: &mut Game, way: &[Part]) -> u32 {
+    let mut frames = 0;
+    for (i, part) in way.iter().enumerate() {
+        let (mut last, mut stuck) = (0, 0);
+        for t in 0.. {
+            let (x, y) = g.player().body.px();
+            assert!(t < 1500, "part {i}: stuck at {x},{y}");
+            stuck = if x == last { stuck + 1 } else { 0 };
+            last = x;
+            let toward = |goal: i32| if goal > x { Input::RIGHT } else { Input::LEFT };
+            // Throws lances, and jumps when something is in the way.
+            let walk = |goal: i32| match t % 40 {
+                0..3 if stuck > 6 => toward(goal) | Input::JUMP,
+                0 | 20 => toward(goal) | Input::FIRE,
+                _ => toward(goal),
+            };
+            let input = match *part {
+                To(goal) | Leap(goal) if (x - goal).abs() <= 1 => break,
+                Up(_, top) if y >= top => break,
+                Leap(goal) if t < 3 => toward(goal) | Input::JUMP,
+                Leap(goal) => toward(goal),
+                To(goal) => walk(goal),
+                Up(at, _) if (x - at).abs() > 1 => walk(at),
+                Up(..) => Input::UP,
+            };
+            g.protect(9);
+            g.step(Input(input));
+            frames += 1;
+            assert!(g.player().alive(), "part {i}: died at {x},{y}");
+        }
+    }
+    frames
+}
+
+#[test]
+fn the_castle_can_be_climbed() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    assert_eq!(g.stage_number(), Some(5));
+    let lower = [
+        Up(302, 200),
+        To(784),
+        Up(784, 176),
+        Up(976, 288),
+        Leap(900),
+        Up(400, 500),
+        Leap(520),
+        Up(590, 578),
+        Up(750, 658),
+        Up(590, 742),
+        To(1050),
+    ];
+    let frames = follow(g, &lower);
+    println!("lower part: {frames}");
+    let upper = [Up(1104, 980), Leap(1200), Up(1488, 1116)];
+    println!("upper part: {}", follow(g, &upper));
+    beat(g, TITAN);
+    beat(g, TITAN);
+    let last = [
+        To(2640),
+        Leap(2560),
+        To(2440),
+        Leap(2500),
+        Up(2526, 1478),
+        To(2590),
+        Leap(2660),
+        Up(2928, 1618),
+        To(3180),
+    ];
+    println!("last part: {}", follow(g, &last));
+}
+
+/// Beats what has a picture of this table and is on the screen.
+fn beat(g: &mut Game, table: u32) {
+    for t in 0..4000 {
+        let enemy = g.sprites().into_iter().find_map(|s| match s.image {
+            Image::Table(at, _) if at == table => Some((s.x, s.y)),
+            _ => None,
+        });
+        let Some((ex, _)) = enemy else { return };
+        let (x, _) = g.player().body.px();
+        let side = if ex >= x { Input::RIGHT } else { Input::LEFT };
+        let away = (Input::LEFT | Input::RIGHT) & !side;
+        let input = match t % 24 {
+            // Not too near.
+            _ if (ex - x).abs() < 60 => away,
+            0 => side,
+            1..3 => Input::JUMP,
+            8 | 16 | 22 => Input::FIRE,
+            _ => 0,
+        };
+        g.protect(9);
+        g.step(Input(input));
+        assert!(g.player().alive());
+    }
+    panic!("{table:x} is alive");
+}
+
+#[test]
+fn a_demon_lets_nobody_in() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(1200, 984);
+    let mut burns = false;
+    for t in 0..600 {
+        // Not even by jumping.
+        let jump = if t % 60 < 3 { Input::JUMP } else { 0 };
+        burns |= g.events().contains(&Event::DemonBreathes);
+        g.protect(9);
+        g.step(Input(Input::RIGHT | jump));
+        assert!(g.player().body.px().0 <= 1312);
+    }
+    assert!(burns);
+    let score = g.hud().score;
+    beat(g, DEMON);
+    assert!(g.hud().score >= score + 1000);
+    follow(g, &[To(1440)]);
+}
+
+#[test]
+fn dragons_come_out_of_the_walls() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let mut most = 0;
+    for _ in 0..1200 {
+        g.protect(9);
+        g.step(Input(0));
+        let head = |s: &&gng_core::Sprite| matches!(s.image, Image::Table(0x3_044A, 0..=9));
+        most = most.max(g.sprites().iter().filter(head).count());
+    }
+    assert!((2..=3).contains(&most), "{most} dragons");
+}
+
+#[test]
+fn the_fly_leaves_a_key() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(3200, 1640);
+    let (mut last, mut wins) = (0, 0);
+    for t in 0..14_000 {
+        let body = g.sprites().into_iter().find_map(|s| match s.image {
+            // Only while it has its colors.
+            Image::Table(0x4_C052, 0) => Some((s.x, s.y)),
+            _ => None,
+        });
+        let (x, _) = g.player().body.px();
+        let input = match body {
+            None if x < 3400 => Input::RIGHT,
+            None => 0,
+            Some((bx, _)) if (bx - x).abs() > 70 => {
+                if bx > x {
+                    Input::RIGHT
+                } else {
+                    Input::LEFT
+                }
+            }
+            Some(_) => match t % 36 {
+                0..3 => Input::JUMP,
+                10 | 16 | 22 => Input::UP | Input::FIRE,
+                _ => Input::UP,
+            },
+        };
+        g.protect(9);
+        g.step(Input(input));
+        assert!(g.player().alive());
+        if g.events().contains(&Event::Clear) {
+            wins = t;
+        }
+        // Then the key falls, and Arthur goes for it.
+        if wins > 0 {
+            last = t;
+            break;
+        }
+    }
+    assert!(wins > 0, "Arthur at {:?}", g.player().body.px());
+    println!("won after {last} frames");
+    for t in 0..900 {
+        let input = match 3460 - g.player().body.px().0 {
+            3.. => Input::RIGHT,
+            ..-3 => Input::LEFT,
+            _ => 0,
+        };
+        g.protect(9);
+        g.step(Input(if t < 150 { 0 } else { input }));
+        if g.phase() == Phase::Clear {
+            break;
+        }
+    }
+    assert!(g.door_open().is_some(), "no key");
+    for _ in 0..400 {
+        g.step(Input(0));
+    }
+    assert!(g.left() && g.next_level().is_none());
+}

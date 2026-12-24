@@ -445,9 +445,9 @@ fn the_boss_leaves_a_bridge_to_the_door() {
     }
     assert!(g.shell_dead().is_some());
     assert!(g.door_open().is_some());
-    for _ in 0..300 {
+    assert_eq!(g.next_level(), Some(7));
+    for _ in 0..900 {
         g.step(Input(0));
     }
-    // The next stage does not exist yet.
-    assert!(g.left() && g.next_level().is_none());
+    assert_eq!(g.level_index(), 7);
 }

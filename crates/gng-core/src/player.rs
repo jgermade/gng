@@ -34,6 +34,7 @@ const CAST_RECORDS: u32 = 0x1_48FA;
 const HURT_RECORDS: u32 = 0x1_47FA;
 const DEATH_RECORDS: u32 = 0x1_481A;
 const DEATH_LENGTH: u32 = 8;
+const SINK_TIME: u32 = 100;
 
 /// Record offsets inside an armor group.
 mod pose {
@@ -100,6 +101,8 @@ enum State {
     Cast(u32),
     Hurt,
     Dying,
+    /// Swallowed by quicksand, for this many frames.
+    Sinking(u32),
     Dead,
 }
 
@@ -212,7 +215,7 @@ impl Player {
     }
 
     pub fn alive(&self) -> bool {
-        !matches!(self.state, State::Dying | State::Dead)
+        !matches!(self.state, State::Dying | State::Sinking(_) | State::Dead)
     }
 
     /// True once the death animation is over.
@@ -288,6 +291,24 @@ impl Player {
             self.body.vy = 0;
             self.play(rom, DEATH_RECORDS, 0);
         }
+    }
+
+    /// Loses strength in a jump that started on quicksand, which slides to `side`.
+    pub(crate) fn drag(&mut self, side: i32) {
+        const SAND_JUMP_SPEED: i32 = 0x2CB;
+        self.body.vy = SAND_JUMP_SPEED - JUMP_GRAVITY;
+        self.body.vx = if self.body.vx == 0 {
+            side * 0x100
+        } else {
+            self.body.vx.signum() * 0x200
+        };
+    }
+
+    /// Falls into quicksand, which no armor stops.
+    pub(crate) fn sink(&mut self) {
+        self.state = State::Sinking(0);
+        self.charge = Charge::EMPTY;
+        self.throwing = false;
     }
 
     pub(crate) fn wear(&mut self, rom: &Rom, armor: Armor) {
@@ -378,6 +399,15 @@ impl Player {
                 } else {
                     self.state = State::Dead;
                 }
+                None
+            }
+            State::Sinking(time) => {
+                self.body.y -= 0x80;
+                self.state = if time < SINK_TIME {
+                    State::Sinking(time + 1)
+                } else {
+                    State::Dead
+                };
                 None
             }
             State::Dead => None,
@@ -609,7 +639,8 @@ impl Player {
             gravity: JUMP_GRAVITY,
         };
         self.body.vx = dir * JUMP_DRIFT;
-        self.body.vy = JUMP_SPEED;
+        // The first frame moves at full speed.
+        self.body.vy = JUMP_SPEED - JUMP_GRAVITY;
         if dir != 0 {
             self.facing_left = dir < 0;
         }

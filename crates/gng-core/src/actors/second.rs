@@ -1,0 +1,815 @@
+//! Enemies and objects of the second stage. Movements, timings and frames were measured from
+//! the original.
+
+use super::{at_time, table, Actor, Kind, World};
+use crate::{
+    game::Event,
+    physics::{bounds, Block},
+    px, Image, Sprite,
+};
+use gng_rom::sprite::Bounds;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Smoke,
+    Rope,
+}
+
+/// Terrain box of rocks and turtles.
+const SHELL: Bounds = bounds(0, 0, 8, 14);
+/// Height of a devil's center over the ground.
+const DEVIL_STANDS: i32 = 26;
+const TURTLE_SPEED: i32 = 102;
+const TURTLE_WALK: [u16; 5] = [6, 7, 8, 12, 9];
+
+mod turtle {
+    pub const OPENS: u8 = 0;
+    pub const WALKS: u8 = 1;
+    /// Crosses the screen without stopping.
+    pub const RUNS: u8 = 2;
+    /// The same, but after a while it stops and turns to Arthur.
+    pub const COMES: u8 = 3;
+    pub const RESTS: u8 = 4;
+}
+
+mod devil {
+    pub const PERCHED: u8 = 0;
+    pub const LEAPS: u8 = 1;
+    pub const HOVERS: u8 = 2;
+    pub const SWOOPS: u8 = 3;
+    pub const BRAKES: u8 = 4;
+    pub const LANDS: u8 = 5;
+    pub const WALKS: u8 = 6;
+    pub const STANDS: u8 = 7;
+    pub const TAUNTS: u8 = 8;
+    pub const DASHES: u8 = 9;
+    pub const TAKES_OFF: u8 = 10;
+    pub const HIT: u8 = 11;
+}
+
+/// How the columns of ground move, by look: height of the surface over their center, where
+/// Arthur sets them off, how far they go and how fast.
+const COLUMNS: [(i32, i32, i32, i32); 7] = [
+    (20, 4129, -96, 192),
+    (34, 4353, -159, 320),
+    (34, 4383, -30, 192),
+    (34, 4399, -120, 242),
+    (58, 4555, 35, 115),
+    (58, 4555, 67, 113),
+    (58, 3970, 107, 193),
+];
+
+/// Places of a flame around the hub of the windmill, 11 frames each: offset, first of its
+/// three frames, whether it is mirrored and box.
+const ORBIT: [(i32, i32, u16, bool, u32); 17] = [
+    (-154, 0, 9, true, 82),
+    (-151, 24, 9, true, 82),
+    (-142, 48, 15, false, 79),
+    (-128, 71, 15, false, 79),
+    (-109, 90, 15, false, 79),
+    (-86, 106, 12, false, 79),
+    (-59, 118, 12, false, 79),
+    (-30, 125, 0, false, 79),
+    (0, 128, 0, false, 79),
+    (29, 125, 0, false, 79),
+    (58, 118, 3, false, 80),
+    (85, 106, 3, false, 80),
+    (108, 90, 3, false, 80),
+    (127, 71, 6, false, 80),
+    (141, 48, 6, false, 80),
+    (150, 24, 9, false, 82),
+    (153, 0, 9, false, 82),
+];
+const ORBIT_TICKS: u32 = 11;
+
+/// Frames of a furnace, from the first glow until it goes out.
+const FURNACE: [(u16, u32); 11] = [
+    (13, 31),
+    (0, 5),
+    (1, 5),
+    (2, 5),
+    (3, 5),
+    (4, 5),
+    (5, 5),
+    (6, 42),
+    (8, 5),
+    (9, 30),
+    (11, 30),
+];
+/// When the jet comes out, and time from one jet to the next of those in the lava.
+const JET: std::ops::Range<u32> = 108..168;
+const JET_SPEED: i32 = 394;
+const FURNACE_PERIOD: u32 = 400;
+/// The burning ceiling.
+const CEILING: i32 = 450;
+
+pub fn health(kind: Kind) -> u8 {
+    match kind {
+        Kind::Insect
+        | Kind::Bat { .. }
+        | Kind::ThrownSkull
+        | Kind::StarMan
+        | Kind::Glint
+        | Kind::Ember => 1,
+        Kind::Turtle | Kind::Plant => 2,
+        Kind::Antlion | Kind::Devil { .. } => 4,
+        _ => 0,
+    }
+}
+
+pub fn score(kind: Kind) -> u32 {
+    match kind {
+        Kind::Insect | Kind::Bat { .. } | Kind::ThrownSkull => 100,
+        Kind::Turtle | Kind::Plant | Kind::Antlion => 200,
+        Kind::Devil { .. } => 500,
+        _ => 0,
+    }
+}
+
+/// Table, first and last frame, and ticks of the effect that something leaves when it dies.
+pub fn death(kind: Kind) -> Option<(u32, u16, u16, u16)> {
+    Some(match kind {
+        Kind::Insect => (table::INSECT, 5, 7, 4),
+        Kind::Bat { .. } => (table::BAT, 3, 6, 4),
+        Kind::Turtle => (table::TURTLE, 41, 46, 5),
+        Kind::Plant => (table::PLANT, 5, 10, 5),
+        Kind::Devil { .. } => (table::DEVIL, 9, 14, 7),
+        Kind::Antlion => (table::REAPER, 37, 42, 4),
+        Kind::ThrownSkull | Kind::StarMan | Kind::Glint | Kind::Ember => (table::SPARK, 2, 4, 4),
+        _ => return None,
+    })
+}
+
+/// Solid part of an object, for the terrain.
+pub fn block(a: &Actor) -> Option<Block> {
+    let (x, y) = a.body.px();
+    let solid = |half: i32, bottom: i32, top: i32| Block {
+        left: x - half,
+        right: x + half,
+        bottom: y - bottom,
+        top: y + top,
+        platform: false,
+        only_arthur: false,
+        rise: 0,
+    };
+    match a.kind {
+        Kind::Pillar => Some(solid(14, 20, 30)),
+        Kind::Column { look } => {
+            let half = if look == 4 { 24 } else { 32 };
+            Some(solid(half, 60, COLUMNS[usize::from(look)].0))
+        }
+        Kind::Trap { look } if a.stage == 0 => Some(Block {
+            platform: true,
+            only_arthur: true,
+            rise: [5, 0, -5, 0, 0][usize::from(look)],
+            ..solid(16, 8, 0)
+        }),
+        _ => None,
+    }
+}
+
+/// Velocity to go from one place to another at a speed.
+fn towards(from: (i32, i32), to: (i32, i32), speed: i32) -> (i32, i32) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let distance = (dx * dx + dy * dy).isqrt().max(1);
+    (dx * speed / distance, dy * speed / distance)
+}
+
+impl Actor {
+    pub(super) fn second_boxes(&self) -> Option<u32> {
+        Some(match self.kind {
+            Kind::Rock { .. } => 34,
+            Kind::Turtle => match self.stage {
+                turtle::WALKS | turtle::RESTS => 86,
+                _ => 34,
+            },
+            Kind::Antlion => 0,
+            Kind::Insect => 123,
+            Kind::Flame => ORBIT[self.orbit()].4,
+            Kind::Devil { .. } if self.stage == devil::HIT => return None,
+            Kind::Devil { .. } => 31,
+            Kind::ThrownSkull | Kind::StarMan | Kind::Glint => 27,
+            Kind::Bat { .. } => 76,
+            Kind::Plant => 135,
+            Kind::Eye => 136,
+            Kind::Furnace { .. } if self.frame == 13 => return None,
+            Kind::Furnace { .. } => 76,
+            Kind::Jet { .. } => 84,
+            Kind::Ember | Kind::Spit => 174,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn second_step(&mut self, w: &mut World) {
+        let (x, y) = self.body.px();
+        let (dx, dy) = (w.target.0 - x, w.target.1 - y);
+        match self.kind {
+            Kind::Decor { look, frame } => {
+                self.frame = frame;
+                if look == Look::Smoke {
+                    self.cycle(0, 6, 15);
+                }
+            }
+            Kind::Pillar => self.frame = 12,
+            Kind::Trap { look } => {
+                let on_it = dx.abs() <= 16 && (20..36).contains(&dy);
+                if self.stage == 0 {
+                    self.frame = look;
+                    self.age = if on_it { self.age + 1 } else { 0 };
+                    if self.age >= 5 {
+                        self.enter(1);
+                    }
+                } else {
+                    self.frame = look + 1;
+                }
+            }
+            Kind::Rock { turtle } => self.rock(w, turtle),
+            Kind::Turtle => self.turtle(w, dx),
+            Kind::Antlion => self.antlion(w, dx, dy),
+            Kind::Insect => {
+                // It zigzags down and up.
+                self.frame = [0, 1, 3, 2][(self.time / 4 % 4) as usize];
+                let slope = match (self.time + 20) % 120 {
+                    0..40 => 128,
+                    40..60 | 100..120 => 0,
+                    _ => -128,
+                };
+                let speed = if self.right { 272 } else { -374 };
+                (self.body.vx, self.body.vy) = (speed, slope);
+                self.body.advance();
+            }
+            Kind::Windmill => {
+                if self.time % (8 * ORBIT_TICKS) == 1 {
+                    w.spawned.push(Actor::new(Kind::Flame, x, y));
+                }
+            }
+            Kind::Flame => {
+                self.remove |= self.time >= ORBIT.len() as u32 * ORBIT_TICKS;
+                let (dx, dy, first, mirrored, _) = ORBIT[self.orbit()];
+                (self.body.x, self.body.y) = (px(self.home.0 + dx), px(self.home.1 + dy));
+                self.right = mirrored;
+                self.cycle(first, 3, 3);
+            }
+            Kind::Devil { .. } => self.devil(w, dx, dy),
+            Kind::ThrownSkull => {
+                self.body.vy -= 40;
+                self.body.advance();
+                self.cycle(0, 4, 5);
+            }
+            Kind::StarMan => {
+                // Goes out, stops to grow and goes on.
+                self.frame = match self.time {
+                    0..14 => (self.time / 4) as u16,
+                    14..39 => 5 + ((self.time - 14) / 5 % 3) as u16,
+                    _ => 8 + (self.time / 5 % 3) as u16,
+                };
+                if !(14..39).contains(&self.time) {
+                    self.body.advance();
+                }
+            }
+            Kind::Glint => {
+                self.cycle(0, 2, 5);
+                self.body.advance();
+            }
+            Kind::Column { look } => {
+                self.frame = look;
+                let (_, trigger, travel, speed) = COLUMNS[usize::from(look)];
+                if self.stage == 0 && w.target.0 >= trigger {
+                    self.enter(1);
+                }
+                let done = (self.body.y - px(self.home.1)).abs();
+                if self.stage == 1 {
+                    self.body.y += travel.signum() * speed.min(px(travel.abs()) - done);
+                }
+            }
+            Kind::Bat { .. } => {
+                // The curve was decided when it appeared.
+                self.cycle(0, 3, 5);
+                if self.time > 4 {
+                    self.body.vx -= self.home.0;
+                    self.body.vy += self.home.0;
+                }
+                self.body.advance();
+            }
+            Kind::Plant => {
+                const BITE: [(u16, u32); 4] = [(2, 6), (3, 4), (4, 11), (0, 9)];
+                const PERIOD: u32 = 132;
+                self.face(w.target.0);
+                let time = self.time % PERIOD;
+                match time
+                    .checked_sub(PERIOD - 30)
+                    .and_then(|t| at_time(&BITE, t))
+                {
+                    Some(step) => self.frame = BITE[step].0,
+                    None => self.frame = [0, 1, 2, 1][(time / 9 % 4) as usize],
+                }
+                if time == PERIOD - 9 && dx.abs() < 240 {
+                    let at = (x, y + 15);
+                    let (vx, vy) = towards(at, w.target, 611);
+                    w.events.push(Event::PlantSpit);
+                    w.spawned
+                        .push(Actor::new(Kind::Eye, at.0, at.1).moving(vx, vy));
+                }
+            }
+            Kind::Eye => {
+                self.cycle(11, 3, 9);
+                self.body.advance();
+            }
+            Kind::Furnace { rises } => self.furnace(w, rises),
+            Kind::Jet { rises, .. } => {
+                self.cycle(0, 6, 3);
+                let up = if rises { 1 } else { -1 };
+                self.body.vy += up * 10;
+                self.body.advance();
+                let end = match w.terrain.surface(x, y, 8, 8) {
+                    Some(ground) if !rises => ground,
+                    None if rises && y > CEILING => y,
+                    _ => return,
+                };
+                self.remove = true;
+                let splash = Kind::Effect {
+                    table: table::JET_SPLASH,
+                    first: 0,
+                    last: 1,
+                    ticks: 3,
+                };
+                w.spawned.push(Actor::new(splash, x, end));
+            }
+            Kind::Ember => {
+                self.cycle(0, 3, 5);
+                self.body.advance();
+                self.remove |= w.terrain.solid(x, y - 8);
+            }
+            Kind::Spit => {
+                // Up to the ceiling and along it, dropping embers.
+                self.cycle(0, 3, 2);
+                let side = self.side();
+                (self.body.vx, self.body.vy) = match self.time {
+                    0..=12 => (side * 512, 1690),
+                    13..=24 => (side * 1220, 1300),
+                    _ if y < self.home.1 + 146 => (side * 1660, 430),
+                    _ => (side * 1792, 0),
+                };
+                self.body.advance();
+                if self.time >= 24 && self.time.is_multiple_of(5) {
+                    w.spawned.push(Self::ember(x, y));
+                }
+                self.remove |= self.time >= 53;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn ember(x: i32, y: i32) -> Self {
+        Self::new(Kind::Ember, x, y).moving(0, -205)
+    }
+
+    /// Index in `ORBIT` of a flame of the windmill.
+    fn orbit(&self) -> usize {
+        (self.time / ORBIT_TICKS).min(ORBIT.len() as u32 - 1) as usize
+    }
+
+    fn rock(&mut self, w: &mut World, turtle: bool) {
+        self.frame = [2, 1, 3][(self.time / 3 % 3) as usize];
+        if self.stage == 1 {
+            self.frame = 1;
+            if self.time >= 3 {
+                self.body.vy = if turtle { 1434 } else { 1106 };
+                self.enter(0);
+            }
+            return;
+        }
+        self.body.vx = if turtle { -568 } else { -583 };
+        if w.terrain.fly(&mut self.body, SHELL, -40) {
+            w.events.push(Event::RockLands);
+            // It appears on the ground: only the second time has it jumped.
+            self.age += 1;
+            if turtle && self.age > 1 {
+                self.kind = Kind::Turtle;
+                self.health = health(self.kind);
+                self.enter(turtle::OPENS);
+            } else {
+                self.enter(1);
+            }
+        }
+    }
+
+    fn turtle(&mut self, w: &mut World, dx: i32) {
+        const OPEN: [(u16, u32); 3] = [(40, 31), (4, 13), (5, 13)];
+        if self.time == 1 && self.age == 0 && self.stage != turtle::OPENS {
+            self.right = dx > 0;
+        }
+        self.age += 1;
+        self.body.vx = match self.stage {
+            turtle::OPENS => {
+                match at_time(&OPEN, self.time) {
+                    Some(step) => self.frame = OPEN[step].0,
+                    None => {
+                        self.face(w.target.0);
+                        self.enter(turtle::WALKS);
+                    }
+                }
+                0
+            }
+            turtle::WALKS => {
+                self.frame = TURTLE_WALK[(self.time / 10 % 5) as usize];
+                // It takes a while to notice that Arthur has gone past.
+                if dx * self.side() < -16 {
+                    self.enter(turtle::RESTS);
+                }
+                TURTLE_SPEED * self.side()
+            }
+            turtle::RESTS => {
+                self.frame = 6;
+                if self.time >= 61 {
+                    self.face(w.target.0);
+                    self.enter(turtle::WALKS);
+                }
+                0
+            }
+            stage => {
+                self.frame = [2, 1, 3][(self.time / 4 % 3) as usize];
+                if stage == turtle::COMES && self.time >= 106 {
+                    self.enter(turtle::RESTS);
+                }
+                self.side() * if self.right { 512 } else { 332 }
+            }
+        };
+        self.fall_or_walk(w, SHELL);
+    }
+
+    /// Waits at the bottom of a funnel and climbs when Arthur slides down.
+    fn antlion(&mut self, w: &mut World, dx: i32, dy: i32) {
+        const SLOPE: i32 = 200;
+        self.frame = [0, 1, 0, 2][(self.time / 5 % 4) as usize];
+        let hunting = dx.abs() < SLOPE && dy < 90;
+        if hunting && self.time.is_multiple_of(32) {
+            w.events.push(Event::AntlionClicks);
+        }
+        let (home_x, home_y) = (px(self.home.0), px(self.home.1));
+        let away = self.body.x - home_x;
+        let speed = if hunting && dx.abs() > 8 {
+            self.right = dx > 0;
+            244 * dx.signum()
+        } else if !hunting && away.abs() > 244 {
+            self.right = away < 0;
+            -244 * away.signum()
+        } else {
+            0
+        };
+        if speed != 0 {
+            self.age += 1;
+            self.frame = match self.age {
+                0..11 => 4,
+                age => 5 + (age / 11 % 3) as u16,
+            };
+        } else {
+            self.age = 0;
+        }
+        self.body.x = (self.body.x + speed).clamp(home_x - px(150), home_x + px(150));
+        self.body.y = home_y + (self.body.x - home_x).abs() * 86 / 244;
+    }
+
+    fn devil(&mut self, w: &mut World, dx: i32, dy: i32) {
+        const THROW: [(u16, u32); 3] = [(15, 96), (16, 7), (17, 9)];
+        const STEPS: [(u16, u32); 4] = [(3, 5), (4, 9), (3, 5), (5, 9)];
+        const RUN: [(u16, u32); 4] = [(3, 3), (4, 5), (3, 3), (5, 5)];
+        let (x, y) = self.body.px();
+        let flap = [1, 2, 1, 0][(self.time / 5 % 4) as usize];
+        let standing = |w: &World| w.terrain.surface(x, y - DEVIL_STANDS, 12, 8);
+        match self.stage {
+            devil::PERCHED => {
+                let step = self.time % 112;
+                self.frame = at_time(&THROW, step).map_or(15, |i| THROW[i].0);
+                if step == 103 && dx.abs() < 400 {
+                    let vx = dx.signum() * (dx.abs() * 16 / 5 + 134);
+                    let skull = Actor::new(Kind::ThrownSkull, x - 7, y + 7);
+                    w.spawned.push(skull.moving(vx, 728));
+                }
+                if dx >= -10 {
+                    self.enter(devil::LEAPS);
+                }
+            }
+            devil::LEAPS => {
+                self.frame = if self.time < 10 { 18 } else { flap };
+                if self.time == 10 {
+                    self.right = true;
+                    (self.body.vx, self.body.vy) = (768, 720);
+                } else if self.time > 10 {
+                    self.body.vy = (self.body.vy - 48).max(-1024);
+                    self.body.advance();
+                    self.settle(w);
+                }
+            }
+            devil::HOVERS => {
+                self.frame = flap;
+                self.face(w.target.0);
+                if self.time == 30 && w.rng.below(2) == 0 {
+                    self.throw_stars(w, dy);
+                }
+                if self.time >= 97 {
+                    let ground = w.terrain.surface(x, y - DEVIL_STANDS, 8, 200).is_some();
+                    if ground && w.rng.below(3) == 0 {
+                        self.body.vx = 0;
+                        self.body.vy = 0;
+                        self.enter(devil::LANDS);
+                    } else {
+                        // Down to Arthur's height by the time it gets to him.
+                        let time = (dx.abs() * 256 / 896).max(20);
+                        let drop = px(dy.min(0) + 4);
+                        self.home = (2 * drop / time, time);
+                        self.enter(devil::SWOOPS);
+                    }
+                }
+            }
+            devil::SWOOPS => {
+                self.frame = flap;
+                let (speed, time) = self.home;
+                let now = self.time as i32;
+                if now <= time {
+                    self.body.vx = self.side() * 896;
+                    self.body.vy = speed * (time - now) / time;
+                } else {
+                    self.body.vx = self.side() * 1280;
+                    self.body.vy += 24;
+                }
+                if now >= time + 22 {
+                    self.enter(devil::BRAKES);
+                }
+                self.body.advance();
+            }
+            devil::BRAKES => {
+                self.frame = flap;
+                let slower = self.body.vx.abs() - 128;
+                self.body.vx = self.side() * slower.max(0);
+                self.body.vy = (self.body.vy + 40).min(1000);
+                self.body.advance();
+                if slower <= 0 {
+                    self.enter(devil::HOVERS);
+                }
+            }
+            devil::LANDS => {
+                self.frame = 1;
+                self.body.vy = (self.body.vy - 128).max(-1920);
+                self.body.advance();
+                self.settle(w);
+            }
+            devil::TAKES_OFF => {
+                self.frame = 1 + u16::from(self.time > 5);
+                self.body.vy = 1264 - 128 * self.time as i32;
+                self.body.advance();
+                if self.time >= 9 {
+                    self.enter(devil::HOVERS);
+                }
+            }
+            devil::HIT => {
+                self.frame = 8;
+                if self.time <= 9 {
+                    self.body.x -= self.side() * 360;
+                }
+                if self.time >= 12 {
+                    let grounded = standing(w).is_some();
+                    self.enter(if grounded {
+                        devil::STANDS
+                    } else {
+                        devil::HOVERS
+                    });
+                }
+            }
+            _ => self.devil_on_foot(w, dx, &STEPS, &RUN),
+        }
+    }
+
+    fn devil_on_foot(&mut self, w: &mut World, dx: i32, steps: &[(u16, u32)], run: &[(u16, u32)]) {
+        let body = bounds(0, 0, 10, DEVIL_STANDS);
+        let cycle = |steps: &[(u16, u32)], time: u32| {
+            let total = steps.iter().map(|s| s.1).sum::<u32>();
+            at_time(steps, time % total).map_or(3, |i| steps[i].0)
+        };
+        self.body.vy = 0;
+        match self.stage {
+            devil::WALKS | devil::DASHES => {
+                let (speed, frames) = match self.stage {
+                    devil::WALKS => (208, steps),
+                    _ => (880, run),
+                };
+                self.frame = cycle(frames, self.time);
+                let before = self.body;
+                self.body.vx = self.side() * speed;
+                if !w.terrain.walk(&mut self.body, body) {
+                    self.body = before;
+                    self.enter(devil::TAKES_OFF);
+                    return;
+                }
+                let done = if self.stage == devil::WALKS {
+                    self.time >= 61
+                } else {
+                    // Well past Arthur.
+                    dx * self.side() < -140 || self.time > 100
+                };
+                if done {
+                    self.face(w.target.0);
+                    self.enter(match w.rng.below(4) {
+                        0 => devil::TAUNTS,
+                        1 => devil::DASHES,
+                        2 => devil::TAKES_OFF,
+                        _ => devil::STANDS,
+                    });
+                }
+            }
+            _ => {
+                let taunts = self.stage == devil::TAUNTS;
+                self.frame = if taunts { 6 } else { 3 };
+                if taunts && self.time == 1 {
+                    w.events.push(Event::DevilLaughs);
+                }
+                if self.time >= if taunts { 15 } else { 48 } {
+                    self.face(w.target.0);
+                    let walks = w.rng.below(2) == 0;
+                    // Some of its steps are away from Arthur.
+                    self.right ^= walks && w.rng.below(3) == 0;
+                    self.enter(if walks { devil::WALKS } else { devil::DASHES });
+                }
+            }
+        }
+    }
+
+    /// Ends the fall of a devil when it gets to the ground.
+    fn settle(&mut self, w: &World) {
+        let (x, y) = self.body.px();
+        if self.body.vy > 0 {
+            return;
+        }
+        if let Some(ground) = w.terrain.surface(x, y - DEVIL_STANDS, 14, 0) {
+            self.body.y = px(ground + DEVIL_STANDS);
+            self.body.vy = 0;
+            self.face(w.target.0);
+            self.enter(devil::WALKS);
+        } else if y < w.camera.1 + 40 {
+            // There is no ground here.
+            self.enter(devil::TAKES_OFF);
+        }
+    }
+
+    fn throw_stars(&self, w: &mut World, dy: i32) {
+        let (x, y) = self.body.px();
+        let side = self.side();
+        if dy.abs() < 24 {
+            let glint = Actor::new(Kind::Glint, x, y).moving(side * 768, 0);
+            w.spawned.push(glint);
+            return;
+        }
+        for (vx, vy) in [(768, 0), (542, -542), (0, -768)] {
+            let star = Actor::new(Kind::StarMan, x + side * 12, y);
+            w.spawned.push(star.moving(side * vx, vy));
+        }
+    }
+
+    fn furnace(&mut self, w: &mut World, rises: bool) {
+        // Those of the lava rest between jets.
+        let time = if rises {
+            (self.time % FURNACE_PERIOD).saturating_sub(FURNACE_PERIOD - 190)
+        } else {
+            self.time
+        };
+        self.frame = match at_time(&FURNACE, time) {
+            // The brightest pictures come in pairs.
+            Some(i @ (7 | 9 | 10)) => FURNACE[i].0 + (time / 3 % 2) as u16,
+            Some(i) => FURNACE[i].0,
+            None => {
+                self.remove |= !rises;
+                13
+            }
+        };
+        if time == 60 {
+            w.events.push(Event::FireBursts);
+        }
+        if JET.contains(&time) && (time - JET.start).is_multiple_of(5) {
+            let (x, y) = self.body.px();
+            let up = if rises { 1 } else { -1 };
+            let speed = JET_SPEED + 10 * (time - JET.start) as i32;
+            let head = time == JET.start;
+            let jet = Actor::new(Kind::Jet { rises, head }, x, y + up * 12);
+            w.spawned.push(jet.moving(0, up * speed));
+        }
+    }
+
+    pub(super) fn second_hit(&mut self, w: &mut World) {
+        match self.kind {
+            Kind::Devil { .. } if self.stage != devil::PERCHED => {
+                self.face(w.target.0);
+                self.enter(devil::HIT);
+                w.events.push(Event::BossHit);
+            }
+            Kind::Devil { .. } | Kind::Turtle | Kind::Plant | Kind::Antlion => {
+                w.events.push(Event::BossHit);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn second_extra_sprites(&self, out: &mut Vec<Sprite>) {
+        let (x, y) = self.body.px();
+        let mut add = |dy, image| {
+            out.push(Sprite {
+                x,
+                y: y + dy,
+                flip: false,
+                image,
+            });
+        };
+        match self.kind {
+            Kind::Windmill => {
+                let frame = (self.time / ORBIT_TICKS % 8) as u16;
+                add(0, Image::Table(table::ARM, frame));
+                add(0, Image::Upside(table::LOW_ARM, frame));
+            }
+            Kind::Bat { pot: true } => add(-12, Image::Table(table::ITEMS, 0)),
+            _ => {}
+        }
+    }
+
+    pub(super) fn second_sprite(&self) -> Option<Sprite> {
+        let mut flip = self.right;
+        let mut upside = false;
+        let table = match self.kind {
+            Kind::Pillar => table::PILLAR,
+            Kind::Decor { look, .. } => match look {
+                Look::Smoke => table::SMOKE,
+                Look::Rope => table::ROPE,
+            },
+            Kind::Trap { .. } => table::TRAP,
+            Kind::Rock { .. } | Kind::Turtle => table::TURTLE,
+            Kind::Antlion => table::ANTLION,
+            Kind::Insect => table::INSECT,
+            Kind::Flame => table::FLAME,
+            Kind::Devil { .. } => table::DEVIL,
+            Kind::ThrownSkull => table::THROWN_SKULL,
+            Kind::StarMan => table::STAR_MAN,
+            Kind::Glint => table::GLINT,
+            Kind::Column { .. } => table::COLUMN,
+            Kind::Bat { .. } => {
+                flip = false;
+                table::BAT
+            }
+            Kind::Plant | Kind::Eye => table::PLANT,
+            Kind::Furnace { .. } if self.frame == 13 => return None,
+            Kind::Furnace { rises } => {
+                upside = rises;
+                table::FURNACE
+            }
+            Kind::Jet { rises, head } => {
+                upside = rises;
+                if head {
+                    table::JET_HEAD
+                } else {
+                    table::JET
+                }
+            }
+            Kind::Ember => table::EMBER,
+            Kind::Spit => table::SPIT,
+            _ => return None,
+        };
+        let (x, y) = self.body.px();
+        Some(Sprite {
+            x,
+            y,
+            flip,
+            image: if upside {
+                Image::Upside(table, self.frame)
+            } else {
+                Image::Table(table, self.frame)
+            },
+        })
+    }
+
+    /// A bat of fire that comes from the right: its height decides the curve.
+    pub fn bat(pot: bool, x: i32, camera_y: i32, curve: u32) -> Self {
+        let (height, vx, vy, turn) = [
+            (96, -425, -64, 4),
+            (128, -352, -284, 5),
+            (160, -399, -133, 3),
+        ][curve as usize % 3];
+        let mut bat = Self::new(Kind::Bat { pot }, x, camera_y + height).moving(vx, vy);
+        bat.home.0 = turn;
+        bat
+    }
+
+    /// A turtle that crosses the screen on its shell.
+    pub fn runner(x: i32, y: i32, from_left: bool) -> Self {
+        let mut runner = Self::new(Kind::Turtle, x, y);
+        runner.enter(if from_left {
+            turtle::COMES
+        } else {
+            turtle::RUNS
+        });
+        runner
+    }
+
+    /// A devil that is already flying.
+    pub fn flying_devil(x: i32, y: i32) -> Self {
+        let mut devil = Self::new(Kind::Devil { perched: false }, x, y);
+        devil.enter(devil::HOVERS);
+        devil
+    }
+}

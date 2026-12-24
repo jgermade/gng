@@ -1,6 +1,7 @@
 //! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels.
 
 mod hud;
+mod town;
 
 use gng_core::{Game, Image, Phase, Sprite};
 use gng_rom::{level::Tile, Level, Palette, Part, Rom, TRANSPARENT};
@@ -156,29 +157,52 @@ impl Frame {
         // The backdrop scrolls at half speed.
         let back = (camera.0 / 2, camera.1 / 2);
         let first_level = game.level_index() == 0;
+        let second_level = game.level_index() == 1;
+        let time = game.phase_time();
         let mut back_palettes = level.back_palettes;
+        let mut front_palettes = level.front_palettes;
         if first_level {
-            flash(rom, &mut back_palettes, game.phase_time());
+            flash(rom, &mut back_palettes, time);
             fade_clouds(&mut back_palettes, camera.0);
+        } else if second_level {
+            town::flow(&mut front_palettes, time);
         }
         self.layer(
             back,
             32,
             &back_palettes,
-            |x, y| level.back_tile(x, y),
+            |x, y| {
+                let tile = level.back_tile(x, y);
+                if second_level {
+                    town::back_tile(rom, tile, x, y, time)
+                } else {
+                    tile
+                }
+            },
             |c, r| rom.tile32_row(c, r),
         );
         let front = |x, y| {
             let water = first_level && y == WATER_Y && x >= WATER_X;
             if water {
-                water_tile(x, game.phase_time())
+                water_tile(x, time)
+            } else if second_level {
+                town::front_tile(rom, level.front_tile(x, y), x, y, time)
             } else {
                 level.front_tile(x, y)
             }
         };
-        self.layer(camera, 16, &level.front_palettes, front, |c, r| {
+        self.layer(camera, 16, &front_palettes, front, |c, r| {
             rom.tile16_row(c, r)
         });
+        if second_level {
+            let palettes = rom.palettes(town::FLAME_PALETTES);
+            for (x, y, tile) in town::flames(rom, camera.0, time) {
+                let at = (x - camera.0, screen_y(y, camera.1));
+                self.tile(at.0, at.1, 8, tile, &palettes, |row| {
+                    rom.tile8_row(tile.code, row)
+                });
+            }
+        }
         for sprite in game.sprites() {
             self.sprite(rom, level, camera, sprite);
         }

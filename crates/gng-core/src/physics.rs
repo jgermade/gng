@@ -21,6 +21,15 @@ pub struct Block {
     pub platform: bool,
     /// Enemies go through it.
     pub only_arthur: bool,
+    /// How much its top rises from the left end to the right one. `top` is its middle.
+    pub rise: i32,
+}
+
+impl Block {
+    fn top_at(&self, x: i32) -> i32 {
+        let width = (self.right - self.left).max(1);
+        self.top + self.rise * (2 * x - self.left - self.right) / (2 * width)
+    }
 }
 
 pub struct Terrain<'a> {
@@ -58,7 +67,7 @@ impl Terrain<'_> {
     fn block(&self, x: i32, y: i32) -> Option<&Block> {
         self.blocks
             .iter()
-            .find(|b| (b.left..b.right).contains(&x) && y <= b.top && y > b.bottom)
+            .find(|b| (b.left..b.right).contains(&x) && y <= b.top_at(x) && y > b.bottom)
     }
 
     /// Whether the point just below height `y` is inside something solid.
@@ -72,6 +81,14 @@ impl Terrain<'_> {
         (y - down..=y + up)
             .rev()
             .find(|&h| self.solid(x, h) && !self.solid(x, h + 1))
+    }
+
+    /// Thin platforms catch everything that begins to fall inside their row of the map.
+    fn ledge(&self, x: i32, foot: i32) -> Option<i32> {
+        const ROW: i32 = 16;
+        let up = ROW - (foot - 1).rem_euclid(ROW);
+        let top = self.surface(x, foot, up, 0)?;
+        (!self.level.wall(x, top - 1)).then_some(top)
     }
 
     /// Whether the terrain stops a body that moves sideways through the air. As in the
@@ -139,7 +156,11 @@ impl Terrain<'_> {
         let depth = LANDING_DEPTH.min((-body.vy >> 8) + 4);
         let ground = [-bounds.hw, bounds.hw]
             .iter()
-            .filter_map(|dx| self.surface((body.x >> 8) + bounds.x + dx, foot, depth, 0))
+            .filter_map(|dx| {
+                let x = (body.x >> 8) + bounds.x + dx;
+                self.surface(x, foot, depth, 0)
+                    .or_else(|| self.ledge(x, foot))
+            })
             .max();
         if let Some(ground) = ground {
             body.y = px(ground - foot_offset);
@@ -234,6 +255,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn blocks_can_slope() {
+        let block = Block {
+            left: 0,
+            right: 32,
+            bottom: 0,
+            top: 50,
+            platform: true,
+            only_arthur: false,
+            rise: 8,
+        };
+        assert_eq!([0, 16, 31].map(|x| block.top_at(x)), [46, 50, 53]);
+    }
+
+    #[test]
     fn blocks_are_solid() {
         let level = level();
         let blocks = [Block {
@@ -243,6 +278,7 @@ pub(crate) mod tests {
             top: 50,
             platform: false,
             only_arthur: false,
+            rise: 0,
         }];
         let t = Terrain {
             level: &level,

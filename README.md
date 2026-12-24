@@ -5,7 +5,7 @@ written in Rust and compiled to WebAssembly. Graphics, maps, animations and musi
 from the original ROM set, which **is not included**: the player supplies it, and it is
 processed in their browser without being uploaded anywhere.
 
-The first stage can be played from start to boss. The other stages can be walked through, but
+The first two stages can be played from start to boss. The others can be walked through, but
 have no enemies yet. See [`ROADMAP/`](ROADMAP/) for the plan.
 
 ## Build and play

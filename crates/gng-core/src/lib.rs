@@ -13,7 +13,9 @@ mod input;
 mod magic;
 mod physics;
 mod player;
+mod stage;
 mod stage1;
+mod stage2;
 mod tentacle;
 mod weapons;
 

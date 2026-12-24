@@ -1,14 +1,16 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{Actor, Flight, Item, Kind, Path, World},
+    actors::{second, Actor, Flight, Item, Kind, Path, World},
     boss::Boss,
     camera::Height,
     input::Input,
     magic::{Charge, Double, Mirror, Spell},
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
+    stage::{self, Stage},
     stage1,
+    stage2::{self, Sand},
     tentacle::Tentacle,
     weapons::Shot,
     Rng, Sprite, SCREEN_W,
@@ -21,8 +23,10 @@ const LIVES: u32 = 3;
 const RAIN_DROPS: u32 = 60;
 const RAIN_POURS: u32 = 240;
 const READY_TIME: u32 = 120;
-/// Feet below this height are in the water, or at the bottom of a pit.
+/// Below this height Arthur is in the water, or at the bottom of a pit.
 const DROWN_Y: i32 = 22;
+/// Height of his center when he stands.
+const ARTHUR_STANDS: i32 = 26;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -61,11 +65,19 @@ pub enum Event {
     PlantSpit,
     NinjaFlight,
     PigmanGrunt,
+    RockLands,
+    AntlionClicks,
+    DevilLaughs,
+    /// A ball of fire is about to shoot its jet.
+    FireBursts,
     ChestRise,
     BossWake,
     BossHit,
     BossFire,
     BossDie,
+    LionLands,
+    LionBreathes,
+    LionDies,
     Clear,
     GameOver,
 }
@@ -122,6 +134,9 @@ pub struct Game {
     score: u32,
     best: u32,
     spawn_timer: u32,
+    /// Frames until the burning ceiling of the second stage spills, and until a devil comes.
+    fire_timer: u32,
+    devil_timer: u32,
     /// Frames that Arthur has been under the rain.
     rain: u32,
     /// Chance for the weather, apart so that it does not change the game.
@@ -166,6 +181,8 @@ impl Game {
             score: 0,
             best: 35_000,
             spawn_timer: 0,
+            fire_timer: 0,
+            devil_timer: 0,
             rain: 0,
             wind: Rng::new(0x1A11),
             chests: 0,
@@ -214,9 +231,13 @@ impl Game {
         }
     }
 
-    /// Only the first level has its enemies implemented; the others can be explored.
+    /// Only the first two levels have their enemies implemented; the others can be explored.
     pub fn is_exploration(&self) -> bool {
-        self.level_index != 0
+        self.stage().is_none()
+    }
+
+    fn stage(&self) -> Option<&'static Stage> {
+        stage::of_level(self.level_index)
     }
 
     /// Selects a level from the title screen.
@@ -227,14 +248,20 @@ impl Game {
         self.reset_stage();
     }
 
+    /// The stage that follows this one, if it is implemented.
+    pub fn next_level(&self) -> Option<usize> {
+        let next = self.level_index + 1;
+        stage::of_level(next).map(|_| next)
+    }
+
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.time = 0;
     }
 
     fn start_position(&self) -> (i32, i32) {
-        if self.level_index == 0 {
-            return stage1::CHECKPOINTS[self.checkpoint];
+        if let Some(stage) = self.stage() {
+            return stage.checkpoints[self.checkpoint];
         }
         // Lowest ground with room for Arthur, scanning from the left edge.
         let terrain = Terrain {
@@ -263,43 +290,55 @@ impl Game {
         self.shots.clear();
         self.clear_magic();
         self.blocks.clear();
-        let stage = self.level_index == 0;
-        self.slots = vec![Slot::Armed; if stage { stage1::PLACEMENTS.len() } else { 0 }];
-        self.boss = stage.then(Boss::new);
-        self.clock = stage1::TIME_LIMITS[self.checkpoint] * FRAMES_PER_SECOND;
+        let stage = self.stage();
+        self.slots = vec![Slot::Armed; stage.map_or(0, |s| s.placements.len())];
+        self.boss = Boss::of_level(self.level_index);
+        self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
+        self.fire_timer = 60;
+        self.devil_timer = 300;
         self.spawn_timer = 60;
         self.chests = 0;
         self.center_camera();
     }
 
-    /// Highest position of the camera: the first stage does not scroll up before its hills.
-    fn camera_top(&self) -> i32 {
-        let flat = self.level_index == 0 && self.player.body.px().0 < stage1::HILLS;
-        if flat {
-            0
-        } else {
-            (self.size.1 - 256).max(0)
+    /// Lowest and highest positions of the camera where Arthur is, and how far below him it is.
+    fn camera_limits(&self) -> (i32, i32, i32) {
+        let x = self.player.body.px().0;
+        let top = (self.size.1 - 256).max(0);
+        match self.level_index {
+            // The first stage does not scroll up before its hills.
+            0 if x < stage1::HILLS => (0, 0, 128),
+            1 => {
+                // The view can go over the top of the map until its last line is at the edge.
+                let over = top + 16;
+                let (low, high) = match x {
+                    ..stage2::VILLAGE => (0, over),
+                    stage2::VILLAGE..stage2::TOWN => (top, over),
+                    _ => (top, top),
+                };
+                (low, high, stage2::CAMERA_OFFSET)
+            }
+            _ => (0, top, 128),
         }
+    }
+
+    fn scroll_x(&self) -> i32 {
+        (self.player.body.px().0 - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W)
     }
 
     /// Places the camera on Arthur at once.
     fn center_camera(&mut self) {
-        let (x, y) = self.player.body.px();
-        self.height = Height::at((y - 128).clamp(0, self.camera_top()));
-        self.camera = (
-            (x - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W),
-            self.height.px(),
-        );
+        let (low, high, below) = self.camera_limits();
+        let y = self.player.body.px().1;
+        self.height = Height::at((y - below).clamp(low, high));
+        self.camera = (self.scroll_x(), self.height.px());
     }
 
     fn follow_player(&mut self) {
-        let (x, y) = self.player.body.px();
-        let top = self.camera_top();
-        self.height.follow(y - 128, top, self.player.grounded());
-        self.camera = (
-            (x - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W),
-            self.height.px(),
-        );
+        let (low, high, below) = self.camera_limits();
+        let goal = (self.player.body.px().1 - below).max(low);
+        self.height.follow(goal, high, self.player.grounded());
+        self.camera = (self.scroll_x(), self.height.px());
     }
 
     pub fn step(&mut self, input: Input) {
@@ -336,6 +375,17 @@ impl Game {
                 }
             }
             Phase::Play => self.play(input, pressed),
+            Phase::Clear if self.next_level().is_some() => {
+                if self.time > 120 && start || self.time > 300 {
+                    self.checkpoint = 0;
+                    // Arthur goes on as he is.
+                    let armor = self.player.armor;
+                    self.select_level(self.level_index + 1);
+                    self.player.wear(&self.rom, armor);
+                    self.events.push(Event::Appear);
+                    self.enter(Phase::Ready);
+                }
+            }
             Phase::Clear | Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
                     self.best = self.best.max(self.score);
@@ -379,6 +429,7 @@ impl Game {
                     top: y + 5,
                     platform: false,
                     only_arthur: false,
+                    rise: 0,
                 }),
                 Kind::Chest if a.stage > 0 => self.blocks.push(Block {
                     left: x - 14,
@@ -387,6 +438,7 @@ impl Game {
                     top: y + 13,
                     platform: false,
                     only_arthur: true,
+                    rise: 0,
                 }),
                 Kind::Plank if a.stage < 2 => self.blocks.push(Block {
                     left: x - 8,
@@ -395,8 +447,9 @@ impl Game {
                     top: y + 2,
                     platform: true,
                     only_arthur: false,
+                    rise: 0,
                 }),
-                _ => {}
+                _ => self.blocks.extend(second::block(a)),
             }
         }
     }
@@ -431,7 +484,29 @@ impl Game {
         }
         let limit = self.size.0 - 8;
         self.player.body.x = self.player.body.x.clamp(crate::px(8), crate::px(limit));
-        if self.player.body.px().1 < DROWN_Y && self.player.alive() {
+        let (x, y) = self.player.body.px();
+        if self.level_index == 1 && self.player.alive() {
+            let floor = self.level.front_tile(x, y - ARTHUR_STANDS - 2);
+            match stage2::sand(x, y, floor.palette()) {
+                Some(Sand::Slope(speed)) if self.player.grounded() => {
+                    self.player.body.x += speed;
+                }
+                Some(Sand::Slope(speed)) if was_grounded && self.player.body.vy > 0 => {
+                    self.player.drag(speed.signum());
+                }
+                Some(Sand::Bottom) => {
+                    self.player.sink();
+                    self.events.push(Event::Die);
+                }
+                _ => {}
+            }
+        }
+        let drown_height = if self.level_index == 1 {
+            stage2::drown_height(x)
+        } else {
+            DROWN_Y
+        };
+        if y < drown_height && self.player.alive() {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
@@ -487,11 +562,11 @@ impl Game {
 
     /// Creates the fixed objects and enemies that are about to come into view.
     fn place_actors(&mut self) {
-        if self.level_index != 0 {
+        let Some(stage) = self.stage() else {
             return;
-        }
+        };
         let (cx, cy) = self.camera;
-        for (i, p) in stage1::PLACEMENTS.iter().enumerate() {
+        for (i, p) in stage.placements.iter().enumerate() {
             let near =
                 (cx - 48..cx + SCREEN_W + 48).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
             match self.slots[i] {
@@ -510,7 +585,15 @@ impl Game {
     /// Creates the enemies that keep coming.
     fn spawn(&mut self) {
         self.spawn_timer = self.spawn_timer.saturating_sub(1);
-        if self.is_exploration() || self.spawn_timer > 0 || !self.player.alive() {
+        self.fire_timer = self.fire_timer.saturating_sub(1);
+        if self.is_exploration() || !self.player.alive() {
+            return;
+        }
+        if self.level_index == 1 {
+            self.spawn_second();
+            return;
+        }
+        if self.spawn_timer > 0 {
             return;
         }
         let (x, y) = self.player.body.px();
@@ -566,6 +649,64 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// The same for the second stage.
+    fn spawn_second(&mut self) {
+        let (x, y) = self.player.body.px();
+        let (cx, cy) = self.camera;
+        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
+        let mut born = Vec::new();
+        if self.spawn_timer > 0 {
+        } else if stage2::TURTLES.contains(&x) {
+            self.spawn_timer = 60 + self.rng.below(60);
+            if count(|k| matches!(k, Kind::Rock { .. } | Kind::Turtle)) < 3 {
+                let from_left = x > 200 && self.rng.below(4) == 0;
+                let from = if from_left { cx - 8 } else { cx + SCREEN_W };
+                let terrain = Terrain {
+                    level: &self.level,
+                    blocks: &[],
+                };
+                if let Some(ground) = terrain.surface(from, y, 120, 120) {
+                    let at = ground + 14;
+                    born.push(match self.rng.below(3) {
+                        _ if from_left => Actor::runner(from, at, true),
+                        0 => Actor::new(Kind::Rock { turtle: false }, from, at),
+                        1 => Actor::new(Kind::Rock { turtle: true }, from, at),
+                        _ => Actor::runner(from, at, false),
+                    });
+                }
+            }
+        } else if stage2::INSECTS.contains(&x) {
+            self.spawn_timer = 60;
+            if count(|k| *k == Kind::Insect) == 0 {
+                let from_left = self.rng.below(3) == 0;
+                let from = if from_left { cx - 24 } else { cx + SCREEN_W };
+                let height = [0, 53][self.rng.below(2) as usize];
+                let mut insect = Actor::new(Kind::Insect, from, y + height);
+                insect.right = from_left;
+                born.push(insect);
+            }
+        } else if stage2::BATS.contains(&x) {
+            self.spawn_timer = 83 + self.rng.below(40);
+            let pot = self.rng.below(3) == 0;
+            let curve = self.rng.below(3);
+            born.push(Actor::bat(pot, cx + SCREEN_W - 2, cy, curve));
+        }
+        if self.fire_timer == 0 && stage2::SPILLS.contains(&x) {
+            self.fire_timer = 60 + 45 * self.rng.below(4);
+            let at = x - 96 + 48 * self.rng.below(7) as i32;
+            born.push(Actor::new(Kind::Furnace { rises: false }, at, 480));
+        }
+        if count(|k| matches!(k, Kind::Devil { .. })) > 0 {
+            self.devil_timer = 300;
+        } else if stage2::DEVILS.contains(&x) {
+            self.devil_timer = self.devil_timer.saturating_sub(1);
+            if self.devil_timer == 0 {
+                born.push(Actor::flying_devil(cx - 16, y + 90));
+            }
+        }
+        self.actors.extend(born.into_iter().map(|a| (a, None)));
     }
 
     /// Wind and rain. They change nothing in the game.
@@ -868,11 +1009,14 @@ impl Game {
             return;
         }
         self.clock = self.clock.saturating_sub(1);
+        let Some(stage) = self.stage() else {
+            return;
+        };
         let x = self.player.body.px().0;
-        if self.checkpoint < 1 && x >= stage1::CHECKPOINTS[1].0 {
-            self.clock = stage1::TIME_LIMITS[1] * FRAMES_PER_SECOND;
+        if self.checkpoint < 1 && x >= stage.checkpoints[1].0 {
+            self.clock = self.clock.max(stage.time_limits[1] * FRAMES_PER_SECOND);
         }
-        if let Some(reached) = stage1::CHECKPOINTS.iter().rposition(|c| c.0 <= x) {
+        if let Some(reached) = stage.checkpoints.iter().rposition(|c| c.0 <= x) {
             self.checkpoint = self.checkpoint.max(reached);
         }
         if self.clock == 0 {
@@ -900,7 +1044,14 @@ impl Game {
         let scenery = |k: Kind| {
             matches!(
                 k,
-                Kind::Grave | Kind::Plank | Kind::Blade { .. } | Kind::Chest
+                Kind::Grave
+                    | Kind::Plank
+                    | Kind::Blade { .. }
+                    | Kind::Chest
+                    | Kind::Pillar
+                    | Kind::Decor { .. }
+                    | Kind::Trap { .. }
+                    | Kind::Column { .. }
             )
         };
         out.extend(

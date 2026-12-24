@@ -11,6 +11,8 @@ use crate::{
 };
 use gng_rom::{sprite::Bounds, Rom};
 
+pub mod second;
+
 /// Composite sprite tables in the ROM.
 pub mod table {
     pub const GRAVE: u32 = 0x3_6FBA;
@@ -35,6 +37,29 @@ pub mod table {
     pub const SPARK: u32 = 0x7_19A0;
     pub const FIREBALL: u32 = 0x2_1D18;
     pub const ARMOR_PIECES: u32 = 0xC84E;
+    pub const PILLAR: u32 = 0x3_F312;
+    pub const SMOKE: u32 = 0x3_5038;
+    pub const ROPE: u32 = 0x3_5128;
+    pub const TRAP: u32 = 0x3_5ACE;
+    pub const TURTLE: u32 = 0x7_098E;
+    pub const ANTLION: u32 = 0x3_B176;
+    pub const INSECT: u32 = 0x3_BE3C;
+    pub const ARM: u32 = 0x4_5412;
+    pub const LOW_ARM: u32 = 0x4_5422;
+    pub const FLAME: u32 = 0x4_5D50;
+    pub const DEVIL: u32 = 0x3_81A8;
+    pub const THROWN_SKULL: u32 = 0x3_85FE;
+    pub const STAR_MAN: u32 = 0x3_8460;
+    pub const GLINT: u32 = 0x3_82CC;
+    pub const COLUMN: u32 = 0x3_B7AE;
+    pub const BAT: u32 = 0x4_70CE;
+    pub const PLANT: u32 = 0x3_D9FA;
+    pub const FURNACE: u32 = 0x4_65AA;
+    pub const JET_HEAD: u32 = 0x4_690E;
+    pub const JET: u32 = 0x4_691A;
+    pub const JET_SPLASH: u32 = 0x4_6932;
+    pub const EMBER: u32 = 0x3_4A46;
+    pub const SPIT: u32 = 0x3_487A;
 }
 
 /// Terrain box of walking creatures.
@@ -109,6 +134,55 @@ pub enum Kind {
         ticks: u16,
     },
     ArmorPiece,
+    // From here on, those of the second stage (see `second`).
+    Pillar,
+    Decor {
+        look: second::Look,
+        frame: u16,
+    },
+    /// A plank of a bridge that opens under Arthur. `look` is its closed frame.
+    Trap {
+        look: u16,
+    },
+    Rock {
+        /// It becomes a turtle when it lands.
+        turtle: bool,
+    },
+    Turtle,
+    Antlion,
+    Insect,
+    Windmill,
+    /// Fire that the arms of the windmill throw.
+    Flame,
+    Devil {
+        /// Throws skulls from the top of a tower until Arthur gets there.
+        perched: bool,
+    },
+    ThrownSkull,
+    /// Three at a time, thrown by a devil in the air.
+    StarMan,
+    Glint,
+    /// Ground that goes up or down.
+    Column {
+        look: u16,
+    },
+    Bat {
+        pot: bool,
+    },
+    Plant,
+    Eye,
+    /// A ball of fire that shoots a jet, up from the lava or down from the burning ceiling.
+    Furnace {
+        rises: bool,
+    },
+    Jet {
+        rises: bool,
+        head: bool,
+    },
+    /// Falls after the boss.
+    Ember,
+    /// Fire that the boss breathes.
+    Spit,
 }
 
 #[derive(Debug, Clone)]
@@ -247,7 +321,7 @@ impl Actor {
             Kind::Vulture | Kind::Fire => 2,
             Kind::Chest => 3,
             Kind::Pigman => 6,
-            _ => 0,
+            _ => second::health(kind),
         };
         Self {
             kind,
@@ -312,7 +386,7 @@ impl Actor {
             Kind::Vomit if self.stage == 0 => 83,
             Kind::Vomit => 88,
             Kind::Chest if self.stage > 0 && self.time > 30 => 103,
-            _ => return None,
+            _ => return self.second_boxes(),
         })
     }
 
@@ -330,6 +404,7 @@ impl Actor {
             Kind::Fire | Kind::Chest => true,
             Kind::Pigman => self.stage == pig::HIT,
             Kind::Fireball { .. } => return Some(bounds(0, 0, 6, 6)),
+            Kind::Pillar => true,
             _ => false,
         };
         (!harmless)
@@ -341,6 +416,10 @@ impl Actor {
     pub fn target(&self, rom: &Rom) -> Option<Bounds> {
         let untouchable = match self.kind {
             Kind::Grave => return Some(bounds(-2, -7, 22, 11)),
+            Kind::Pillar => return Some(bounds(0, 8, 14, 24)),
+            // It has no box in the ROM, but weapons bounce on it.
+            Kind::Rock { .. } => return Some(bounds(0, 0, 12, 12)),
+            Kind::Flame | Kind::Jet { .. } | Kind::Furnace { .. } | Kind::Eye | Kind::Spit => true,
             // Only when it opens its cape.
             Kind::Magician => return (self.stage == 1).then_some(bounds(0, 0, 10, 18)),
             Kind::Reaper { stone } => match self.stage {
@@ -367,7 +446,16 @@ impl Actor {
     pub fn flies(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Skull | Kind::Vomit | Kind::Spell | Kind::Fireball { .. }
+            Kind::Skull
+                | Kind::Vomit
+                | Kind::Spell
+                | Kind::Fireball { .. }
+                | Kind::ThrownSkull
+                | Kind::StarMan
+                | Kind::Glint
+                | Kind::Eye
+                | Kind::Ember
+                | Kind::Spit
         )
     }
 
@@ -407,7 +495,7 @@ impl Actor {
             Kind::Reaper { .. } | Kind::Vulture => 100,
             Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
-            _ => 0,
+            _ => second::score(self.kind),
         }
     }
 
@@ -439,6 +527,7 @@ impl Actor {
             if self.kind == Kind::Pigman {
                 self.enter(pig::HIT);
             }
+            self.second_hit(w);
             return false;
         }
         self.remove = true;
@@ -486,7 +575,14 @@ impl Actor {
                 w.spawned.push(found);
                 return false;
             }
-            _ => {}
+            _ => {
+                if let Some((table, first, last, ticks)) = second::death(self.kind) {
+                    w.spawned.push(effect(table, first, last, ticks));
+                }
+                if self.kind == (Kind::Bat { pot: true }) {
+                    w.spawned.push(Actor::new(Kind::Pot, x, y - 12));
+                }
+            }
         }
         true
     }
@@ -603,10 +699,13 @@ impl Actor {
                 self.body.vy -= 0x38;
                 self.body.advance();
             }
+            _ => self.second_step(w),
         }
         // Forget things that are far away; placed ones come back with the level.
         let (sx, sy) = (self.body.px().0 - w.camera.0, self.body.px().1 - w.camera.1);
-        self.remove |= !(-96..480).contains(&sx) || !(-48..=460).contains(&sy);
+        // The windmill is wider than its place.
+        let margin = if self.kind == Kind::Windmill { 100 } else { 0 };
+        self.remove |= !(-96 - margin..480 + margin).contains(&sx) || !(-48..=460).contains(&sy);
     }
 
     fn reaper(&mut self, w: &mut World, stone: bool, dx: i32) {
@@ -1013,6 +1112,7 @@ impl Actor {
                 image: Image::Table(table::MOUND, frame),
             }));
         }
+        self.second_extra_sprites(out);
         if self.kind == Kind::Spell {
             let (x, y) = self.body.px();
             for star in 0..6 {
@@ -1052,6 +1152,7 @@ impl Actor {
             Kind::Fireball { .. } => table::FIREBALL,
             Kind::Effect { table, .. } => table,
             Kind::ArmorPiece => table::ARMOR_PIECES,
+            _ => return self.second_sprite(),
         };
         let (x, y) = self.body.px();
         Some(Sprite {

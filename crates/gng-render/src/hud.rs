@@ -101,7 +101,9 @@ impl Frame {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
             Phase::Clear => {
                 self.centered(game, 12, "STAGE CLEAR", BOX);
-                self.centered(game, 15, "THE NEXT STAGE IS NOT READY YET", LABEL);
+                if game.next_level().is_none() {
+                    self.centered(game, 15, "THE NEXT STAGE IS NOT READY YET", LABEL);
+                }
             }
             Phase::GameOver => self.centered(game, 14, "GAME OVER", BOX),
             _ => {}

@@ -20,7 +20,8 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 4 | Sound: sequencer and synthesizer | Done |
 | 5 | Stage 1 faithful to the original | Done, waiting for the owner's review |
 | 6 | Weapons and gold armor magic | Done, waiting for the owner's review |
-| 7 | Stages 2 to 5, with their bosses | Next |
+| 7a | Stage 2, with its boss | Done, waiting for the owner's review |
+| 7b | Stages 3 to 5, with their bosses | Next |
 | 8 | Title, map screen, continue, second loop and ending | Pending |
 
 ### Gaps of stage 1 (milestone 5)
@@ -31,7 +32,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 
 ## Schedule
 
-Milestones 1 to 6 were done on 2026-12-24. The remaining lengths are placeholders that show
+Milestones 1 to 6 and stage 2 were done on 2026-12-24. The remaining lengths are placeholders that show
 order and relative size, not commitments: nothing has been measured to estimate them.
 
 ```mermaid
@@ -45,7 +46,8 @@ gantt
     Faithful stage 1               :done, m5, 2026-12-24, 1d
     section Whole game
     Gold armor magic               :done, m6, 2026-12-24, 1d
-    Stages 2 to 5                  :m7, after r1, 12d
+    Stage 2                        :done, m7a, 2026-12-24, 1d
+    Stages 3 to 5                  :m7, after r1, 9d
     Screens, second loop, ending   :m8, after m7, 4d
 ```
 
@@ -55,4 +57,4 @@ gantt
   the remaining work.
 - **Rights.** The game and its assets belong to their owner. The repository must stay free of
   them, and publishing the port, even without assets, deserves thought first.
-- **Special stage mechanics** (moving ground, wind, rising platforms) will need engine work.
+- **Special stage mechanics** of stages 3 to 5 (wind, rising platforms) will need engine work.

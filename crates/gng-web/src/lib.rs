@@ -71,11 +71,13 @@ pub extern "C" fn message_len() -> usize {
 const FIRST_EFFECT: u8 = 32;
 const SILENCE: u8 = 0xF0;
 
-fn sound(event: Event) -> u8 {
+fn sound(event: Event, level: usize) -> u8 {
+    // Each stage has its song, followed by the one of its boss.
+    let songs = 0x0C + 2 * (level as u8).min(1);
     match event {
         // Heard in the original at the same moments.
         Event::Start => 0x4C,
-        Event::Appear => 0x0C,
+        Event::Appear => songs,
         Event::Jump => 0x3D,
         Event::Land => 0x3E,
         Event::Throw => 0x30,
@@ -98,8 +100,15 @@ fn sound(event: Event) -> u8 {
         Event::PlantSpit => 0x52,
         Event::NinjaFlight => 0x54,
         Event::PigmanGrunt => 0x68,
+        Event::RockLands => 0x59,
+        Event::AntlionClicks => 0x55,
+        Event::DevilLaughs => 0x5F,
+        Event::FireBursts => 0x60,
+        Event::LionLands => 0x61,
+        Event::LionBreathes => 0x58,
+        Event::LionDies => 0x62,
         Event::ChestRise => 0x50,
-        Event::BossWake => 0x0D,
+        Event::BossWake => songs + 1,
         Event::BossHit => 0x67,
         Event::BossFire => 0x58,
         Event::BossDie => 0x57,
@@ -120,7 +129,9 @@ pub extern "C" fn step(buttons: u32) -> usize {
         if playing && game.phase() == Phase::Title {
             s.sounds.push(SILENCE);
         }
-        s.sounds.extend(game.events().iter().map(|e| sound(*e)));
+        let level = game.level_index();
+        s.sounds
+            .extend(game.events().iter().map(|e| sound(*e, level)));
         s.sounds.len()
     })
 }

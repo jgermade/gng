@@ -1,22 +1,21 @@
 //! Object placement of the first stage, measured from the original game.
 
-use crate::actors::Kind;
+use crate::{
+    actors::Kind,
+    stage::{at, Placement, Stage},
+};
 
-pub struct Placement {
-    pub kind: Kind,
-    pub x: i32,
-    pub y: i32,
-}
-
-const fn at(kind: Kind, x: i32, y: i32) -> Placement {
-    Placement { kind, x, y }
-}
+pub const STAGE: Stage = Stage {
+    placements: &PLACEMENTS,
+    checkpoints: &CHECKPOINTS,
+    time_limits: &TIME_LIMITS,
+};
 
 pub const START: (i32, i32) = (192, 75);
 /// Where Arthur restarts, by furthest point reached.
-pub const CHECKPOINTS: [(i32, i32); 3] = [START, (2920, 90), (4850, 90)];
+const CHECKPOINTS: [(i32, i32); 3] = [START, (2920, 90), (4850, 90)];
 /// Seconds on the clock when starting from each checkpoint. Reaching one also refills it.
-pub const TIME_LIMITS: [u32; 3] = [150, 180, 180];
+const TIME_LIMITS: [u32; 3] = [150, 180, 180];
 
 const REAPER: Kind = Kind::Reaper { stone: false };
 const STONE_REAPER: Kind = Kind::Reaper { stone: true };
@@ -33,7 +32,7 @@ pub const BOSS_X: i32 = 5234;
 pub const BOSS_TRIGGER: i32 = 5080;
 
 #[rustfmt::skip]
-pub const PLACEMENTS: [Placement; 56] = [
+const PLACEMENTS: [Placement; 56] = [
     at(Kind::Grave, 360, 61), at(Kind::Grave, 584, 58),
     at(Kind::Grave, 1160, 69), at(Kind::Grave, 1640, 67),
     at(Kind::Vulture, 912, 160), at(Kind::Vulture, 1136, 176), at(Kind::Vulture, 1296, 160),

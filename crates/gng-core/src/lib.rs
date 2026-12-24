@@ -23,7 +23,7 @@ mod weapons;
 
 pub use game::{Event, Game, Hud, Phase};
 pub use input::Input;
-pub use intro::{View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
+pub use intro::{Background, View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
 pub use magic::Charge;
 pub use map::View as MapView;
 pub use player::{Armor, Player, Weapon};

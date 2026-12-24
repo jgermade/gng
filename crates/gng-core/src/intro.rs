@@ -34,11 +34,18 @@ const HORSE_GONE: u32 = 266;
 const LOOKS: u32 = 562;
 const GRAVITY: i32 = 0x30;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Background {
+    Garden,
+    /// Nothing, for an instant.
+    Night,
+    Demon,
+}
+
 /// What the scene shows on a frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
-    /// The garden, which hides the demon. He shows through the holes of the clouds.
-    pub garden: bool,
+    pub background: Background,
     /// Light on the background, up to [`LIGHT`].
     pub light: u32,
     /// From front to back.
@@ -219,7 +226,11 @@ pub fn view(time: u32) -> Option<View> {
     }
     let degrees = |since: u32| (time.saturating_sub(since) / DEGREE + 1).min(LIGHT);
     Some(View {
-        garden: time < GARDEN_ENDS,
+        background: match time {
+            ..GARDEN_ENDS => Background::Garden,
+            GARDEN_ENDS..=DEMON => Background::Night,
+            _ => Background::Demon,
+        },
         light: match time {
             DEMON.. => degrees(DEMON),
             DARKENS.. => LIGHT - degrees(DARKENS),
@@ -270,13 +281,14 @@ mod tests {
 
     #[test]
     fn the_light_goes_out_and_returns_with_the_demon() {
-        let at = |t| view(t).map(|v| (v.garden, v.light));
+        let at = |t| view(t).map(|v| (v.background, v.light));
+        use Background::{Demon, Garden, Night};
         assert_eq!(at(BEGINS - 1), None);
-        assert_eq!(at(BEGINS), Some((true, LIGHT)));
-        assert_eq!(at(DARKENS), Some((true, LIGHT - 1)));
-        assert_eq!(at(DEMON - 1), Some((false, 0)));
-        assert_eq!(at(DEMON + 1), Some((false, 1)));
-        assert_eq!(at(ENDS - 1), Some((false, LIGHT)));
+        assert_eq!(at(BEGINS), Some((Garden, LIGHT)));
+        assert_eq!(at(DARKENS), Some((Garden, LIGHT - 1)));
+        assert_eq!(at(DEMON - 1), Some((Night, 0)));
+        assert_eq!(at(DEMON + 1), Some((Demon, 1)));
+        assert_eq!(at(ENDS - 1), Some((Demon, LIGHT)));
         assert_eq!(at(ENDS), None);
         assert!(!is_over(skip(BEGINS)) && is_over(STAGE));
     }

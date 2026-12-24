@@ -1,9 +1,10 @@
 //! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels.
 
 mod hud;
+mod title;
 mod town;
 
-use gng_core::{Game, Image, Phase, Sprite, DEMON_CAMERA, INTRO_CAMERA, LIGHT};
+use gng_core::{Background, Game, Image, Phase, Sprite, DEMON_CAMERA, INTRO_CAMERA, LIGHT};
 use gng_rom::{
     level::{Tile, LEVEL_COUNT},
     Level, Palette, Part, Rom, TRANSPARENT,
@@ -195,36 +196,31 @@ impl Frame {
             return;
         };
         let (rom, world, camera) = (game.rom(), game.world(), INTRO_CAMERA);
-        let index = LEVEL_COUNT - 1;
-        let mut palettes = Level::picture_palettes(rom, index);
-        dim(&mut palettes, view.light);
-        self.layer(
-            DEMON_CAMERA,
-            8,
-            &palettes,
-            |x, y| Level::text_tile(rom, index, x, y),
-            |c, r| rom.tile8_row(c, r),
-        );
-        if view.garden {
-            // A dark backdrop hides the face of the demon, but not all the clouds around it.
-            let mut palettes = world.back_palettes;
-            dim(&mut palettes, view.light);
-            self.layer(
-                (0, 0),
-                32,
-                &palettes,
-                |x, y| world.back_tile(x, y),
-                |c, r| rom.tile32_row(c, r),
-            );
-            let mut palettes = world.front_palettes;
-            dim(&mut palettes, view.light);
-            self.layer(
-                camera,
-                16,
-                &palettes,
-                |x, y| world.front_tile(x, y),
-                |c, r| rom.tile16_row(c, r),
-            );
+        match view.background {
+            Background::Garden => {
+                let mut palettes = world.front_palettes;
+                dim(&mut palettes, view.light);
+                self.layer(
+                    camera,
+                    16,
+                    &palettes,
+                    |x, y| world.front_tile(x, y),
+                    |c, r| rom.tile16_row(c, r),
+                );
+            }
+            Background::Night => {}
+            Background::Demon => {
+                let index = LEVEL_COUNT - 1;
+                let mut palettes = Level::picture_palettes(rom, index);
+                dim(&mut palettes, view.light);
+                self.layer(
+                    DEMON_CAMERA,
+                    8,
+                    &palettes,
+                    |x, y| Level::text_tile(rom, index, x, y),
+                    |c, r| rom.tile8_row(c, r),
+                );
+            }
         }
         for sprite in view.sprites.into_iter().rev() {
             self.sprite(rom, world, camera, sprite);
@@ -234,6 +230,10 @@ impl Frame {
     pub fn draw(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
         self.clear();
+        if game.phase() == Phase::Title {
+            self.title(game);
+            return;
+        }
         if game.phase() == Phase::Intro {
             self.intro(game);
             return;
@@ -301,11 +301,7 @@ impl Frame {
         if game.pours() && game.phase_time().is_multiple_of(5) {
             self.rain(game);
         }
-        if game.phase() == Phase::Title {
-            self.title(game);
-        } else {
-            self.hud(game);
-        }
+        self.hud(game);
     }
 }
 
@@ -367,9 +363,15 @@ fn fade_clouds(palettes: &mut [Palette; 32], camera_x: i32) {
 }
 
 /// Each color of the hardware has a brightness. The lowest one is a third of the highest.
-fn dim(palettes: &mut [Palette; 32], light: u32) {
-    for channel in palettes.as_flattened_mut().as_flattened_mut() {
+fn shade(color: &mut [u8; 3], light: u32) {
+    for channel in color {
         *channel = (u32::from(*channel) * (LIGHT + 2 * light) / (3 * LIGHT)) as u8;
+    }
+}
+
+fn dim(palettes: &mut [Palette; 32], light: u32) {
+    for color in palettes.as_flattened_mut() {
+        shade(color, light);
     }
 }
 

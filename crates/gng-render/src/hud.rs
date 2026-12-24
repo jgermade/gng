@@ -234,17 +234,18 @@ impl Frame {
         }
     }
 
-    pub(crate) fn title(&mut self, game: &Game) {
-        self.centered(game, 9, "GHOULS N GHOSTS", BOX);
-        self.centered(game, 11, "NEW ENGINE", LABEL);
-        if (game.phase_time() / 32).is_multiple_of(2) {
-            self.centered(game, 18, "PRESS START", BOX);
+    pub(crate) fn title_text(&mut self, game: &Game, blink: bool) {
+        if blink {
+            self.centered(game, 17, "PRESS START BUTTON", LABEL);
         }
         let name = match game.level_index() {
-            0 => "STAGE 1".to_string(),
-            n => format!("EXPLORE MAP {n}"),
+            n if game.is_exploration() => format!("EXPLORE MAP {n}"),
+            n => format!("STAGE {}", n + 1),
         };
-        self.centered(game, 21, &name, LABEL);
-        self.centered(game, 23, "LEFT OR RIGHT TO CHOOSE", LABEL);
+        self.centered(game, 20, &name, LABEL);
+        self.centered(game, 22, "LEFT OR RIGHT TO CHOOSE", BOX);
+        // This is the copyright sign in the font.
+        self.text(game, 18, 27, "} CAPCOM 1988", FACE);
+        self.centered(game, 29, "NEW ENGINE", BOX);
     }
 }

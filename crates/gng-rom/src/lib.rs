@@ -7,6 +7,7 @@
 pub mod gfx;
 pub mod level;
 pub mod sprite;
+pub mod title;
 mod zip;
 
 pub use gfx::{Palette, Rgb, TRANSPARENT};

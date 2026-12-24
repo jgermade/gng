@@ -22,7 +22,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 6 | Weapons and gold armor magic | Done, waiting for the owner's review |
 | 7a | Stage 2, with its boss | Done, waiting for the owner's review |
 | 7b | Stages 3 to 5, with their bosses | Next |
-| 8 | Title, continue, second loop and ending (the map screen and the opening scene are done) | Pending |
+| 8 | Story, ranking, demonstration, extra lives, continue, second loop and ending (title, opening scene and map are done) | Pending |
 
 ### Gaps of stage 1 (milestone 5)
 

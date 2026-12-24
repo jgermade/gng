@@ -3,9 +3,11 @@
 
 use crate::{
     game::Event,
-    physics::{bounds, Body, Terrain},
+    physics::{bounds, overlap, Body, Terrain},
     player::{Armor, Weapon},
-    px, Image, Rng, Sprite,
+    px,
+    tentacle::Tentacle,
+    Image, Rng, Sprite,
 };
 use gng_rom::{sprite::Bounds, Rom};
 
@@ -22,6 +24,9 @@ pub mod table {
     pub const PIGMAN: u32 = 0x4_7C2E;
     pub const CHEST: u32 = 0x4_86E2;
     pub const ITEMS: u32 = 0x4_A8BA;
+    pub const MOUND: u32 = 0x3_A4D4;
+    pub const DROP: u32 = 0x4_FBFE;
+    pub const LEAF: u32 = 0x2_DD62;
     pub const STEEL_ARMOR: u32 = 0x4_8A62;
     pub const GOLD_ARMOR: u32 = 0x4_8A66;
     pub const MAGICIAN: u32 = 0x4_8FB6;
@@ -83,6 +88,12 @@ pub enum Kind {
     },
     Plank,
     Ninja(Flight),
+    Tentacle(Tentacle),
+    /// Rain and leaves carried by the wind: only decoration.
+    Drop {
+        look: u16,
+    },
+    Leaf,
     Pigman,
     Vomit,
     Chest,
@@ -116,6 +127,8 @@ pub struct Actor {
     pub health: u8,
     /// Whether a reaper carries a pot.
     pot: bool,
+    /// Last segment of a tentacle that was hit.
+    part: usize,
     pub remove: bool,
 }
 
@@ -245,6 +258,7 @@ impl Actor {
             right: false,
             health,
             pot: false,
+            part: 0,
             remove: false,
         }
     }
@@ -346,6 +360,30 @@ impl Actor {
         self.stage == 1
     }
 
+    /// Whether it hurts Arthur, whose box is `hurt`.
+    pub fn touches(&self, rom: &Rom, at: (i32, i32), hurt: Bounds) -> bool {
+        if let Kind::Tentacle(t) = &self.kind {
+            return t
+                .placed(self.time, self.body.px())
+                .any(|s| overlap((s.x, s.y), Tentacle::harm(rom, &s), at, hurt));
+        }
+        self.harm(rom)
+            .is_some_and(|h| overlap(self.body.px(), h, at, hurt))
+    }
+
+    /// Whether a weapon reaches it. Remembers which part, for `damage`.
+    pub fn struck(&mut self, rom: &Rom, at: (i32, i32), weapon: Bounds) -> bool {
+        if let Kind::Tentacle(t) = &self.kind {
+            let part = t
+                .placed(self.time, self.body.px())
+                .find(|s| overlap((s.x, s.y), Tentacle::target(rom, s), at, weapon));
+            self.part = part.map_or(0, |s| s.index);
+            return part.is_some();
+        }
+        self.target(rom)
+            .is_some_and(|t| overlap(self.body.px(), t, at, weapon))
+    }
+
     /// Called when it has just hurt Arthur.
     pub fn connected(&mut self) {
         if matches!(self.kind, Kind::Reaper { .. }) {
@@ -356,7 +394,7 @@ impl Actor {
     pub fn score(&self) -> u32 {
         match self.kind {
             Kind::Reaper { .. } | Kind::Vulture => 100,
-            Kind::Ninja(_) | Kind::Fire | Kind::Magician => 200,
+            Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
             _ => 0,
         }
@@ -364,6 +402,23 @@ impl Actor {
 
     /// Reacts to a weapon. Returns true if this kills it.
     pub fn damage(&mut self, w: &mut World, power: u8) -> bool {
+        if let Kind::Tentacle(t) = &mut self.kind {
+            let before: Vec<_> = t.placed(self.time, self.body.px()).collect();
+            let Some(lost) = t.damage(self.part, power) else {
+                return false;
+            };
+            self.remove = t.dead();
+            for segment in before.iter().filter(|s| s.index >= lost).step_by(2) {
+                let burst = Kind::Effect {
+                    table: table::SPARK,
+                    first: 2,
+                    last: 4,
+                    ticks: 4,
+                };
+                w.spawned.push(Actor::new(burst, segment.x, segment.y));
+            }
+            return true;
+        }
         let spinning = matches!(self.kind, Kind::Ninja(_)) && !self.open();
         if self.health == 0 || spinning {
             return false;
@@ -377,8 +432,9 @@ impl Actor {
         }
         self.remove = true;
         let (x, y) = self.body.px();
+        let right = self.right;
         let effect = |table, first, last, ticks| {
-            Actor::new(
+            let mut effect = Actor::new(
                 Kind::Effect {
                     table,
                     first,
@@ -387,7 +443,9 @@ impl Actor {
                 },
                 x,
                 y,
-            )
+            );
+            effect.right = right;
+            effect
         };
         match self.kind {
             Kind::Reaper { .. } => {
@@ -456,6 +514,26 @@ impl Actor {
                     self.frame = [32, 41, 40, 39][(self.time / 2).min(3) as usize];
                     self.remove |= self.time >= 8;
                 }
+            }
+            Kind::Tentacle(t) => self.remove |= t.gone(self.time),
+            Kind::Drop { look } => self.rain(w, look),
+            Kind::Leaf => {
+                // Frames and velocity of each part of its path.
+                const PATH: [(u16, u32); 7] =
+                    [(0, 17), (0, 6), (0, 12), (0, 8), (1, 12), (2, 10), (1, 8)];
+                const SPEED: [(i32, i32); 7] = [
+                    (-720, -720),
+                    (-900, -500),
+                    (-930, -390),
+                    (-980, -150),
+                    (0, 790),
+                    (930, -200),
+                    (-250, -790),
+                ];
+                let step = at_time(&PATH, self.time % 73).unwrap_or(0);
+                self.frame = PATH[step].0;
+                (self.body.vx, self.body.vy) = SPEED[step];
+                self.body.advance();
             }
             Kind::Pot => self.pot(w),
             Kind::Magician => self.magician(w),
@@ -547,7 +625,8 @@ impl Actor {
                 self.body.vx = self.side() * 179;
                 let before = self.body;
                 self.fall_or_walk(w, WALKER);
-                let blocked = self.body.x == before.x && self.body.y == before.y;
+                let expected = before.x + self.side() * 179;
+                let blocked = self.body.vy == 0 && (self.body.x - expected).abs() >= px(1) / 2;
                 if blocked || (self.age >= REAPER_WALK && self.body.vy == 0) {
                     self.enter(3);
                 }
@@ -815,6 +894,26 @@ impl Actor {
         }
     }
 
+    fn rain(&mut self, w: &World, look: u16) {
+        if self.stage == 0 {
+            self.frame = look;
+            (self.body.vx, self.body.vy) = match look {
+                0 => (-790, -1150),
+                1 => (-530, -1280),
+                _ => (-770, -1790),
+            };
+            self.body.advance();
+            let (x, y) = self.body.px();
+            if let Some(ground) = w.terrain.surface(x, y, 8, 0) {
+                self.body.y = px(ground);
+                self.enter(1);
+            }
+        } else {
+            self.frame = 4 + (self.time / 7) as u16;
+            self.remove |= self.frame > 5;
+        }
+    }
+
     fn pot(&mut self, w: &mut World) {
         if self.stage == 0 {
             if w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x50) {
@@ -888,6 +987,21 @@ impl Actor {
                 image: Image::Table(table::ITEMS, 0),
             });
         }
+        if let Kind::Tentacle(t) = &self.kind {
+            let (x, y) = self.body.px();
+            out.extend(t.placed(self.time, (x, y)).map(|s| Sprite {
+                x: s.x,
+                y: s.y,
+                flip: s.left,
+                image: Image::Table(s.table, s.frame),
+            }));
+            out.extend(Tentacle::mound_frame(self.time).map(|frame| Sprite {
+                x,
+                y,
+                flip: false,
+                image: Image::Table(table::MOUND, frame),
+            }));
+        }
         if self.kind == Kind::Spell {
             let (x, y) = self.body.px();
             for star in 0..6 {
@@ -922,7 +1036,9 @@ impl Actor {
             Kind::Item(_) | Kind::Pot => table::ITEMS,
             Kind::Magician => table::MAGICIAN,
             // Drawn by `extra_sprites`.
-            Kind::Spell => return None,
+            Kind::Spell | Kind::Tentacle(_) => return None,
+            Kind::Drop { .. } => table::DROP,
+            Kind::Leaf => table::LEAF,
             Kind::Fireball { .. } => table::FIREBALL,
             Kind::Effect { table, .. } => table,
             Kind::ArmorPiece => table::ARMOR_PIECES,

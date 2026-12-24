@@ -164,40 +164,36 @@ fn passing_enemies_cannot_be_ignored() {
     assert!(!seen.contains(&Event::Hurt));
 }
 
-/// Walks past the first chest and opens it with three lances.
-fn open_first_chest(game: &mut Game) {
+#[test]
+fn the_magician_turns_arthur_into_a_duck() {
+    let Some(mut game) = game() else { return };
     game.teleport(750, 110);
+    let mut ducks = 0;
     let mut hold = |buttons: u8, frames| {
         for _ in 0..frames {
             game.protect(9);
             game.step(Input(buttons));
+            if game.player().is_duck() {
+                ducks += 1;
+                assert_eq!(game.hud().weapon, None);
+                assert!(!game.events().contains(&Event::Throw));
+            }
         }
+        ducks
     };
+    // Walk past the first chest, turn, and throw until it breaks and the magician comes out.
     hold(0, 30);
     hold(Input::RIGHT, 72);
     hold(0, 60);
     hold(Input::LEFT, 2);
-    for _ in 0..3 {
-        hold(Input::FIRE, 2);
-        hold(0, 28);
+    let mut throws = 0;
+    while hold(Input::FIRE, 2) == 0 && throws < 12 {
+        // From the third on, leave time for the spell: the magician can be hit just before it.
+        hold(0, if throws < 2 { 28 } else { 150 });
+        throws += 1;
     }
-}
-
-#[test]
-fn the_magician_turns_arthur_into_a_duck() {
-    let Some(mut game) = game() else { return };
-    open_first_chest(&mut game);
-    let mut frames = 0;
-    for _ in 0..600 {
-        game.protect(9);
-        game.step(Input(Input::FIRE));
-        if game.player().is_duck() {
-            frames += 1;
-            assert_eq!(game.hud().weapon, None);
-            assert!(!game.events().contains(&Event::Throw));
-        }
-    }
-    assert!((300..310).contains(&frames), "{frames}");
+    let frames = hold(Input::FIRE, 400);
+    assert!((300..310).contains(&frames), "{frames} after {throws}");
     assert_eq!(game.player().armor, Armor::Steel);
 }
 
@@ -218,5 +214,18 @@ fn every_weapon_can_be_thrown_everywhere() {
             }
             assert!(thrown >= 3, "{weapon:?} {aim}: {thrown}");
         }
+    }
+}
+
+#[test]
+fn it_only_pours_in_the_hills() {
+    let Some(mut game) = game() else { return };
+    for (x, expected) in [(750, false), (3760, true), (2950, false)] {
+        game.teleport(x, 110);
+        for _ in 0..300 {
+            game.protect(9);
+            game.step(Input(0));
+        }
+        assert_eq!(game.pours(), expected, "at {x}");
     }
 }

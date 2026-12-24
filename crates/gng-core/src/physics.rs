@@ -19,6 +19,8 @@ pub struct Block {
     pub top: i32,
     /// Only stops things that fall on it.
     pub platform: bool,
+    /// Enemies go through it.
+    pub only_arthur: bool,
 }
 
 pub struct Terrain<'a> {
@@ -240,6 +242,7 @@ pub(crate) mod tests {
             bottom: 16,
             top: 50,
             platform: false,
+            only_arthur: false,
         }];
         let t = Terrain {
             level: &level,

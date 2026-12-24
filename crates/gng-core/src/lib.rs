@@ -13,6 +13,7 @@ mod input;
 mod physics;
 mod player;
 mod stage1;
+mod tentacle;
 mod weapons;
 
 pub use game::{Event, Game, Hud, Phase};

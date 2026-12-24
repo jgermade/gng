@@ -58,3 +58,9 @@ pub const PLACEMENTS: [Placement; 56] = [
     at(Kind::Chest, 4452, 165),
     at(Kind::Pigman, 4368, 359), at(Kind::Pigman, 4600, 480),
 ];
+
+/// Tentacles come out of the ground around Arthur in the hills.
+pub const TENTACLES: std::ops::Range<i32> = 3640..4420;
+/// Where the wind carries leaves, and where it rains.
+pub const LEAVES: std::ops::Range<i32> = 2760..3566;
+pub const RAIN: std::ops::Range<i32> = 3500..3960;

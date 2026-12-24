@@ -8,6 +8,7 @@ use crate::{
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Weapon},
     stage1,
+    tentacle::Tentacle,
     weapons::Shot,
     Rng, Sprite, SCREEN_W,
 };
@@ -15,6 +16,9 @@ use gng_rom::{level::PLAYABLE_LEVELS, sprite::Bounds, Level, Rom};
 
 const FRAMES_PER_SECOND: u32 = 60;
 const LIVES: u32 = 3;
+/// Frames under the clouds before the first drops, and before it pours.
+const RAIN_DROPS: u32 = 60;
+const RAIN_POURS: u32 = 240;
 const READY_TIME: u32 = 120;
 /// Feet below this height are in the water, or at the bottom of a pit.
 const DROWN_Y: i32 = 22;
@@ -106,6 +110,10 @@ pub struct Game {
     score: u32,
     best: u32,
     spawn_timer: u32,
+    /// Frames that Arthur has been under the rain.
+    rain: u32,
+    /// Chance for the weather, apart so that it does not change the game.
+    wind: Rng,
     /// Chests seen since the beginning of the stage.
     chests: u32,
     events: Vec<Event>,
@@ -143,6 +151,8 @@ impl Game {
             score: 0,
             best: 35_000,
             spawn_timer: 0,
+            rain: 0,
+            wind: Rng::new(0x1A11),
             chests: 0,
             events: Vec::new(),
         };
@@ -325,6 +335,7 @@ impl Game {
         self.step_player(input, pressed);
         self.follow_player();
         self.place_actors();
+        self.blow();
         if playing {
             self.spawn();
         }
@@ -347,6 +358,7 @@ impl Game {
                     bottom: y - 19,
                     top: y + 5,
                     platform: false,
+                    only_arthur: false,
                 }),
                 Kind::Chest if a.stage > 0 => self.blocks.push(Block {
                     left: x - 14,
@@ -354,6 +366,7 @@ impl Game {
                     bottom: y - 16,
                     top: y + 13,
                     platform: false,
+                    only_arthur: true,
                 }),
                 Kind::Plank if a.stage < 2 => self.blocks.push(Block {
                     left: x - 8,
@@ -361,6 +374,7 @@ impl Game {
                     bottom: y - 8,
                     top: y + 2,
                     platform: true,
+                    only_arthur: false,
                 }),
                 _ => {}
             }
@@ -461,13 +475,64 @@ impl Game {
             };
             self.actors
                 .push((Actor::new(Kind::Ninja(flight), cx + SCREEN_W, y), None));
+        } else if stage1::TENTACLES.contains(&x) {
+            self.spawn_timer = 90 + self.rng.below(80);
+            let is_big = |k: &Kind| *k == Kind::Tentacle(Tentacle::new(true));
+            let (all, big) = (count(|k| matches!(k, Kind::Tentacle(_))), count(is_big));
+            if all < 2 {
+                let side = [112, 80, 128, -96, -80, -112][self.rng.below(6) as usize];
+                let terrain = Terrain {
+                    level: &self.level,
+                    blocks: &[],
+                };
+                if let Some(ground) = terrain.surface(x + side, y, 40, 90) {
+                    let kind = Kind::Tentacle(Tentacle::new(big == 0 && self.rng.below(3) == 0));
+                    self.actors.push((Actor::new(kind, x + side, ground), None));
+                }
+            }
         }
     }
 
+    /// Wind and rain. They change nothing in the game.
+    fn blow(&mut self) {
+        if self.level_index != 0 {
+            return;
+        }
+        let x = self.player.body.px().0;
+        let (cx, cy) = self.camera;
+        self.rain = if stage1::RAIN.contains(&x) {
+            self.rain + 1
+        } else {
+            0
+        };
+        if self.rain > RAIN_DROPS && self.wind.below(28) == 0 {
+            let look = [0, 1, 3][self.wind.below(3) as usize];
+            let at = cx + 60 + self.wind.below(400) as i32;
+            self.actors
+                .push((Actor::new(Kind::Drop { look }, at, cy + 258), None));
+        }
+        if stage1::LEAVES.contains(&x) && self.wind.below(30) == 0 {
+            let at = cy + 100 + self.wind.below(110) as i32;
+            self.actors
+                .push((Actor::new(Kind::Leaf, cx + SCREEN_W + 8, at), None));
+        }
+    }
+
+    /// Whether it rains hard enough to cover the screen.
+    pub fn pours(&self) -> bool {
+        self.rain > RAIN_POURS
+    }
+
     fn step_actors(&mut self) {
+        let blocks: Vec<_> = self
+            .blocks
+            .iter()
+            .filter(|b| !b.only_arthur)
+            .copied()
+            .collect();
         let terrain = Terrain {
             level: &self.level,
-            blocks: &self.blocks,
+            blocks: &blocks,
         };
         let mut world = World {
             terrain: &terrain,
@@ -518,10 +583,8 @@ impl Game {
                 .boss
                 .as_mut()
                 .and_then(|b| b.struck(at, bounds, shot.power()));
-            let hit = self.actors.iter_mut().find(|(a, _)| {
-                !a.remove
-                    && a.target(&self.rom)
-                        .is_some_and(|t| overlap(a.body.px(), t, at, bounds))
+            let hit = self.actors.iter_mut().find_map(|(a, slot)| {
+                (!a.remove && a.struck(&self.rom, at, bounds)).then_some((a, slot))
             });
             if let Some(damaged) = struck {
                 world.events.push(if damaged {
@@ -537,7 +600,7 @@ impl Game {
                 if let (true, Some(slot)) = (actor.remove, *slot) {
                     self.slots[slot] = Slot::Killed;
                 }
-                world.events.push(if actor.remove {
+                world.events.push(if actor.remove || killed {
                     Event::Kill
                 } else {
                     Event::Clang
@@ -593,10 +656,10 @@ impl Game {
         if !self.player.vulnerable() {
             return;
         }
-        let attacker = self.actors.iter_mut().find(|(a, _)| {
-            a.harm(&self.rom)
-                .is_some_and(|h| overlap(a.body.px(), h, at, hurt))
-        });
+        let attacker = self
+            .actors
+            .iter_mut()
+            .find(|(a, _)| a.touches(&self.rom, at, hurt));
         let touched = attacker.is_some() || self.boss.as_ref().is_some_and(|b| b.harms(at, hurt));
         if let Some((attacker, _)) = attacker {
             attacker.connected();

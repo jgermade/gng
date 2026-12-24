@@ -18,23 +18,20 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 2 | Arthur: moving, jumping, crouching, ladders, throwing | Done |
 | 3 | Stage 1 with enemies and boss | Done, with the gaps below |
 | 4 | Sound: sequencer and synthesizer | Done |
-| 5 | Stage 1 faithful to the original | Next |
-| 6 | Weapons and gold armor magic | Pending |
+| 5 | Stage 1 faithful to the original | Done, waiting for the owner's review |
+| 6 | Gold armor magic (the weapons are done) | Next |
 | 7 | Stages 2 to 5, with their bosses | Pending |
 | 8 | Title, map screen, continue, second loop and ending | Pending |
 
 ### Gaps of stage 1 (milestone 5)
 
-- Enemy behaviour was imitated by observation; health, hitboxes and timings of common enemies
-  are approximate. The boss health is the original one.
-- The magician that turns Arthur into a duck does not come out of the chests.
-- Missing scenery: lightning, rain, leaves, rolling rocks and moving mounds.
-- Sounds of picking up items and of the game over screen are stand-ins.
-- Axe and dagger exist, but their behaviour is invented.
+- Frequency and position of the enemies that appear at random are approximate.
+- Some details are imitated; the list is in the record 2026-12-24.engine-port.
+- Difficulty and feel need the owner's review.
 
 ## Schedule
 
-Milestones 1 to 4 were done on 2026-12-24. The remaining lengths are placeholders that show
+Milestones 1 to 5 were done on 2026-12-24. The remaining lengths are placeholders that show
 order and relative size, not commitments: nothing has been measured to estimate them.
 
 ```mermaid
@@ -45,9 +42,9 @@ gantt
     Viewer, Arthur, stage 1, sound :done, m1, 2026-12-24, 1d
     section Stage 1
     Review by the owner            :r1, after m1, 1d
-    Faithful stage 1               :m5, after r1, 3d
+    Faithful stage 1               :done, m5, 2026-12-24, 1d
     section Whole game
-    Weapons and magic              :m6, after m5, 3d
+    Gold armor magic               :m6, after r1, 1d
     Stages 2 to 5                  :m7, after m6, 12d
     Screens, second loop, ending   :m8, after m7, 4d
 ```

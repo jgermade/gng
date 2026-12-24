@@ -177,9 +177,11 @@ impl Rom {
     }
 
     pub fn palettes(&self, at: u32) -> [Palette; 32] {
-        std::array::from_fn(|p| {
-            std::array::from_fn(|c| gfx::color(self.u16(at + (p * 32 + c * 2) as u32)))
-        })
+        std::array::from_fn(|p| self.palette(at + p as u32 * 32))
+    }
+
+    pub fn palette(&self, at: u32) -> Palette {
+        std::array::from_fn(|c| gfx::color(self.u16(at + c as u32 * 2)))
     }
 }
 

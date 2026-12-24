@@ -151,6 +151,7 @@ impl Frame {
         let first_level = game.level_index() == 0;
         let mut back_palettes = level.back_palettes;
         if first_level {
+            flash(rom, &mut back_palettes, game.phase_time());
             fade_clouds(&mut back_palettes, camera.0);
         }
         self.layer(
@@ -174,6 +175,10 @@ impl Frame {
         for sprite in game.sprites() {
             self.sprite(rom, level, camera, sprite);
         }
+        // The original shows the rain instead of the text in one of every five frames.
+        if game.pours() && game.phase_time().is_multiple_of(5) {
+            self.rain(game);
+        }
         if game.phase() == Phase::Title {
             self.title(game);
         } else {
@@ -190,6 +195,27 @@ fn water_tile(x: i32, time: u32) -> Tile {
     const CODES: [[u16; 2]; 3] = [[0x224F, 0x2247], [0x2257, 0x2256], [0x225F, 0x225E]];
     let code = CODES[(time / 10 % 3) as usize][(x / 16 % 2) as usize];
     Tile { code, attr: 0x18 }
+}
+
+/// Lightning is painted in the clouds with dark colors that light up for five frames.
+fn flash(rom: &Rom, palettes: &mut [Palette; 32], time: u32) {
+    const PERIOD: u32 = 290;
+    const FRAMES: u32 = 5;
+    /// Bytes between the palettes of consecutive frames.
+    const STEP: u32 = 0x26;
+    /// Start of each flash, palette, and address of its colors in the first frame.
+    const FLASHES: [(u32, usize, u32); 4] = [
+        (82, 7, 0x5_6522),
+        (177, 7, 0x5_6522),
+        (212, 5, 0x5_6522),
+        (277, 6, 0x5_6614),
+    ];
+    for (start, palette, colors) in FLASHES {
+        let frame = (time % PERIOD).wrapping_sub(start);
+        if frame < FRAMES {
+            palettes[palette] = rom.palette(colors + frame * STEP);
+        }
+    }
 }
 
 /// The storm clouds of the first level darken before their map ends.

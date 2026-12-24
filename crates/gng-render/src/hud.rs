@@ -105,6 +105,19 @@ impl Frame {
         }
     }
 
+    /// Covers the screen with rain.
+    pub(crate) fn rain(&mut self, game: &Game) {
+        const PALETTE: u16 = 6;
+        let phase = game.phase_time() / 10 % 4;
+        for row in 0..32 {
+            for col in 0..WIDTH as i32 / 8 {
+                let across = (col + row / 4 * 4) as u16 + phase as u16 * 4;
+                let code = 0x2200 + row as u16 % 4 * 16 + across % 16;
+                self.cell(game, col, row, code, PALETTE);
+            }
+        }
+    }
+
     fn weapon_box(&mut self, game: &Game, weapon: Option<Weapon>) {
         let rows: [[u16; 4]; 4] = [
             [0x2580, 0x2581, 0x2582, 0x2583],

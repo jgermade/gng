@@ -92,7 +92,75 @@ fn the_stage_can_be_completed() {
     walk(g, 6330, &[5370, 5510, 5720]);
     let score = g.hud().score;
     assert!(fight(g), "boss alive, Arthur at {:?}", g.player().body.px());
-    assert!(g.hud().score >= score + 10_000);
+    // The key opens the door, once it has fallen.
+    assert!(g.key_waits());
+    let score_after = g.hud().score;
+    for _ in 0..70 {
+        g.protect(9);
+        g.step(Input(0));
+    }
+    assert_eq!(g.phase(), Phase::Play);
+    g.dress(Armor::None);
+    let x = g.player().body.px().0;
+    let towards = if x < 6372 { Input::RIGHT } else { Input::LEFT };
+    for _ in 0..200 {
+        g.protect(9);
+        g.step(Input(towards));
+        if g.phase() == Phase::Clear {
+            break;
+        }
+    }
+    assert!(g.door_open().is_some());
+    // It also gives him a new armor.
+    assert_eq!(g.player().armor, Armor::Steel);
+    assert!(g.hud().score >= score_after + 5000 && score_after >= score);
+    for _ in 0..300 {
+        g.step(Input(0));
+    }
+    assert!(g.left());
+    g.step(Input(Input::START));
+    assert_eq!(g.phase(), Phase::Title);
+}
+
+/// Ways of the devil, seen from far enough to be let alone.
+#[test]
+fn only_one_devil_lives_in_the_stage() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let devils = |g: &Game| {
+        let is = |s: &&gng_core::Sprite| {
+            matches!(s.image, gng_core::Image::Table(0x3_81A8, 0..=8 | 15..))
+        };
+        g.sprites().iter().filter(is).count()
+    };
+    g.teleport(3480, 331);
+    walk(g, 3700, &[]);
+    assert_eq!(devils(g), 1);
+    // It follows Arthur to the town.
+    walk(g, 4120, &[]);
+    for _ in 0..300 {
+        g.protect(9);
+        g.step(Input(0));
+    }
+    assert_eq!(devils(g), 1);
+    // Fight until it dies: then it never comes back.
+    let mut alone = 0;
+    for t in 0..20_000 {
+        let aim = match t % 60 {
+            0..3 => Input::LEFT,
+            30..33 if g.player().body.px().0 < 4110 => Input::RIGHT,
+            _ => 0,
+        };
+        let up = if t % 24 < 12 { Input::UP } else { 0 };
+        let fire = if t % 12 < 2 { Input::FIRE } else { 0 };
+        g.protect(9);
+        g.step(Input(aim | fire | if aim == 0 { up } else { 0 }));
+        alone = if devils(g) == 0 { alone + 1 } else { 0 };
+        if g.phase() != Phase::Play || alone > 1500 {
+            break;
+        }
+    }
+    assert!(alone > 1500);
 }
 
 #[test]

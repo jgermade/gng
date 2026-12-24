@@ -182,6 +182,11 @@ impl Shot {
         })
     }
 
+    /// True on the frame when a bottle breaks.
+    pub fn shatters(&self) -> bool {
+        self.state == State::Broken && self.time == 0
+    }
+
     pub fn step(
         &mut self,
         terrain: &Terrain,

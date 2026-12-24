@@ -71,7 +71,7 @@ pub extern "C" fn message_len() -> usize {
 const FIRST_EFFECT: u8 = 32;
 const SILENCE: u8 = 0xF0;
 
-fn sound(event: Event, level: usize) -> u8 {
+fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
     // Each stage has its song, followed by the one of its boss.
     let songs = 0x0C + 2 * (level as u8).min(1);
     match event {
@@ -80,7 +80,13 @@ fn sound(event: Event, level: usize) -> u8 {
         Event::Appear => songs,
         Event::Jump => 0x3D,
         Event::Land => 0x3E,
-        Event::Throw => 0x30,
+        Event::Throw => match weapon {
+            Some(Weapon::Dagger) => 0x31,
+            Some(Weapon::Sword | Weapon::Axe) => 0x32,
+            Some(Weapon::Disc) => 0x44,
+            _ => 0x30,
+        },
+        Event::Shatter => 0x34,
         Event::Charge => 0x3A,
         Event::Magic(weapon) => match weapon {
             Weapon::Lance => 0x3F,
@@ -91,6 +97,7 @@ fn sound(event: Event, level: usize) -> u8 {
         },
         Event::MirrorLands => 0x41,
         Event::Clang => 0x36,
+        Event::Kill if level == 1 => 0x6A,
         Event::Kill => 0x4F,
         Event::Hurt => 0x45,
         Event::Die => 0x08,
@@ -105,7 +112,6 @@ fn sound(event: Event, level: usize) -> u8 {
         Event::DevilLaughs => 0x5F,
         Event::FireBursts => 0x60,
         Event::LionLands => 0x61,
-        Event::LionBreathes => 0x58,
         Event::LionDies => 0x62,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
@@ -129,9 +135,9 @@ pub extern "C" fn step(buttons: u32) -> usize {
         if playing && game.phase() == Phase::Title {
             s.sounds.push(SILENCE);
         }
-        let level = game.level_index();
+        let (level, weapon) = (game.level_index(), game.hud().weapon);
         s.sounds
-            .extend(game.events().iter().map(|e| sound(*e, level)));
+            .extend(game.events().iter().map(|e| sound(*e, level, weapon)));
         s.sounds.len()
     })
 }

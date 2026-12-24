@@ -31,6 +31,8 @@ const DUCK_SPEED: i32 = 460;
 const DUCK_TIME: u32 = 306;
 /// Casting a spell. Only the gold armor can.
 const CAST_RECORDS: u32 = 0x1_48FA;
+/// Celebrating, one record per armor. He always has one: the key gives it.
+const CHEER_RECORDS: u32 = 0x1_48CA;
 const HURT_RECORDS: u32 = 0x1_47FA;
 const DEATH_RECORDS: u32 = 0x1_481A;
 const DEATH_LENGTH: u32 = 8;
@@ -100,6 +102,8 @@ enum State {
     /// Casting a spell, for this many frames. Nothing can hurt him.
     Cast(u32),
     Hurt,
+    /// Celebrates that he has the key.
+    Cheer,
     Dying,
     /// Swallowed by quicksand, for this many frames.
     Sinking(u32),
@@ -304,6 +308,19 @@ impl Player {
         };
     }
 
+    pub(crate) fn cheer(&mut self, rom: &Rom) {
+        self.duck = 0;
+        self.throwing = false;
+        self.facing_left = false;
+        self.state = State::Cheer;
+        self.play(rom, CHEER_RECORDS + self.armor as u32 * 0x10, 0);
+    }
+
+    /// Stops celebrating.
+    pub(crate) fn rest(&mut self, rom: &Rom) {
+        self.stand(rom);
+    }
+
     /// Falls into quicksand, which no armor stops.
     pub(crate) fn sink(&mut self) {
         self.state = State::Sinking(0);
@@ -391,6 +408,7 @@ impl Player {
                 }
                 None
             }
+            State::Cheer => None,
             State::Dying => {
                 if self.timer > 0 {
                     self.timer -= 1;

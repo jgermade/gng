@@ -5,7 +5,7 @@ use super::{at_time, table, Actor, Kind, World};
 use crate::{
     game::Event,
     physics::{bounds, Block},
-    px, Image, Sprite,
+    px, stage2, Image, Sprite,
 };
 use gng_rom::sprite::Bounds;
 
@@ -35,17 +35,33 @@ mod turtle {
 mod devil {
     pub const PERCHED: u8 = 0;
     pub const LEAPS: u8 = 1;
+    /// High in the air, before one of `DEVIL_PLANS`.
     pub const HOVERS: u8 = 2;
     pub const SWOOPS: u8 = 3;
     pub const BRAKES: u8 = 4;
-    pub const LANDS: u8 = 5;
-    pub const WALKS: u8 = 6;
-    pub const STANDS: u8 = 7;
+    pub const DESCENDS: u8 = 5;
+    /// At Arthur's height, before a swoop.
+    pub const AIMS: u8 = 6;
+    /// Takes some steps back, to attack.
+    pub const RETREATS: u8 = 7;
     pub const TAUNTS: u8 = 8;
     pub const DASHES: u8 = 9;
-    pub const TAKES_OFF: u8 = 10;
-    pub const HIT: u8 = 11;
+    pub const COMES: u8 = 10;
+    pub const STANDS: u8 = 11;
+    pub const TAKES_OFF: u8 = 12;
+    pub const HIT: u8 = 13;
 }
+
+/// Frames that a devil hovers, which tell what it does next: swoop, go down, or throw stars
+/// and swoop.
+const DEVIL_PLANS: [u32; 3] = [66, 97, 146];
+/// The same when it is at Arthur's height: swoop, or shoot and swoop.
+const DEVIL_AIMS: [u32; 2] = [34, 112];
+/// When it throws the stars and when it shoots.
+const STARS_AT: u32 = 65;
+const SHOT_AT: u32 = 31;
+/// It follows Arthur, never farther than this.
+const DEVIL_REACH: i32 = 208;
 
 /// How the columns of ground move, by look: height of the surface over their center, where
 /// Arthur sets them off, how far they go and how fast.
@@ -105,23 +121,19 @@ const CEILING: i32 = 450;
 
 pub fn health(kind: Kind) -> u8 {
     match kind {
-        Kind::Insect
-        | Kind::Bat { .. }
-        | Kind::ThrownSkull
-        | Kind::StarMan
-        | Kind::Glint
-        | Kind::Ember => 1,
+        Kind::Insect | Kind::Bat { .. } | Kind::Ember => 1,
         Kind::Turtle | Kind::Plant => 2,
-        Kind::Antlion | Kind::Devil { .. } => 4,
+        Kind::StarMan => 3,
+        Kind::Devil { .. } => 4,
         _ => 0,
     }
 }
 
 pub fn score(kind: Kind) -> u32 {
     match kind {
-        Kind::Insect | Kind::Bat { .. } | Kind::ThrownSkull => 100,
-        Kind::Turtle | Kind::Plant | Kind::Antlion => 200,
-        Kind::Devil { .. } => 500,
+        Kind::Insect | Kind::Bat { .. } => 100,
+        Kind::Turtle => 200,
+        Kind::Plant | Kind::Devil { .. } => 500,
         _ => 0,
     }
 }
@@ -134,8 +146,8 @@ pub fn death(kind: Kind) -> Option<(u32, u16, u16, u16)> {
         Kind::Turtle => (table::TURTLE, 41, 46, 5),
         Kind::Plant => (table::PLANT, 5, 10, 5),
         Kind::Devil { .. } => (table::DEVIL, 9, 14, 7),
-        Kind::Antlion => (table::REAPER, 37, 42, 4),
-        Kind::ThrownSkull | Kind::StarMan | Kind::Glint | Kind::Ember => (table::SPARK, 2, 4, 4),
+        Kind::StarMan => (table::STAR_MAN, 11, 14, 4),
+        Kind::Ember => (table::SPARK, 2, 4, 4),
         _ => return None,
     })
 }
@@ -225,7 +237,7 @@ impl Actor {
             }
             Kind::Rock { turtle } => self.rock(w, turtle),
             Kind::Turtle => self.turtle(w, dx),
-            Kind::Antlion => self.antlion(w, dx, dy),
+            Kind::Antlion => self.antlion(w, dx),
             Kind::Insect => {
                 // It zigzags down and up.
                 self.frame = [0, 1, 3, 2][(self.time / 4 % 4) as usize];
@@ -286,7 +298,7 @@ impl Actor {
                 // The curve was decided when it appeared.
                 self.cycle(0, 3, 5);
                 if self.time > 4 {
-                    self.body.vx -= self.home.0;
+                    self.body.vx += self.body.vx.signum() * self.home.0;
                     self.body.vy += self.home.0;
                 }
                 self.body.advance();
@@ -334,6 +346,17 @@ impl Actor {
                     ticks: 3,
                 };
                 w.spawned.push(Actor::new(splash, x, end));
+            }
+            Kind::Key => {
+                // Falls next to the door.
+                const FALL: i32 = stage2::KEY_FALL as i32;
+                let left = FALL - self.time as i32;
+                self.cycle(0, 2, 7);
+                if left >= 0 {
+                    let (from, to) = (self.home, stage2::KEY);
+                    self.body.x = px(to.0) - px(to.0 - from.0) * left / FALL;
+                    self.body.y = px(to.1) - px(to.1 - from.1) * left / FALL;
+                }
             }
             Kind::Ember => {
                 self.cycle(0, 3, 5);
@@ -438,45 +461,64 @@ impl Actor {
         self.fall_or_walk(w, SHELL);
     }
 
-    /// Waits at the bottom of a funnel and climbs when Arthur slides down.
-    fn antlion(&mut self, w: &mut World, dx: i32, dy: i32) {
-        const SLOPE: i32 = 200;
-        self.frame = [0, 1, 0, 2][(self.time / 5 % 4) as usize];
-        let hunting = dx.abs() < SLOPE && dy < 90;
-        if hunting && self.time.is_multiple_of(32) {
+    /// Climbs one side of its funnel and goes back down, again and again. The side is the one
+    /// where Arthur is.
+    fn antlion(&mut self, w: &mut World, dx: i32) {
+        const REACH: i32 = 192;
+        const IDLE: [(u16, u32); 4] = [(0, 5), (1, 5), (0, 5), (2, 1)];
+        const TURN: u32 = 11;
+        if self.time.is_multiple_of(32) {
             w.events.push(Event::AntlionClicks);
         }
+        self.age += 1;
+        if self.stage == 0 {
+            // The first time it takes longer.
+            let wait = if self.part == 0 { 80 } else { 16 };
+            self.frame = at_time(&IDLE, self.age % 16).map_or(0, |i| IDLE[i].0);
+            if self.age >= wait {
+                self.right = dx > 0;
+                self.age = 0;
+                self.part = 1;
+                self.stage = 1;
+            }
+            return;
+        }
         let (home_x, home_y) = (px(self.home.0), px(self.home.1));
-        let away = self.body.x - home_x;
-        let speed = if hunting && dx.abs() > 8 {
-            self.right = dx > 0;
-            244 * dx.signum()
-        } else if !hunting && away.abs() > 244 {
-            self.right = away < 0;
-            -244 * away.signum()
-        } else {
-            0
+        // The first slope is not as steep as the others.
+        let gentle = !self.right && self.home.0 < 2000;
+        let (speed, climb) = if gentle { (244, 86) } else { (231, 117) };
+        let steps = (px(REACH) / speed) as u32;
+        let away = match self.age {
+            age if age <= TURN => 0,
+            age if age <= TURN + steps => age - TURN,
+            age => (TURN + 2 * steps).saturating_sub(age),
+        } as i32;
+        self.frame = match self.age.checked_sub(TURN) {
+            Some(time) if away > 0 => 5 + (time / 11 % 3) as u16,
+            _ => 4,
         };
-        if speed != 0 {
-            self.age += 1;
-            self.frame = match self.age {
-                0..11 => 4,
-                age => 5 + (age / 11 % 3) as u16,
-            };
-        } else {
+        self.body.x = home_x + self.side() * away * speed;
+        self.body.y = home_y + away * climb;
+        if self.age >= 2 * (TURN + steps) {
+            self.stage = 0;
             self.age = 0;
         }
-        self.body.x = (self.body.x + speed).clamp(home_x - px(150), home_x + px(150));
-        self.body.y = home_y + (self.body.x - home_x).abs() * 86 / 244;
     }
 
     fn devil(&mut self, w: &mut World, dx: i32, dy: i32) {
         const THROW: [(u16, u32); 3] = [(15, 96), (16, 7), (17, 9)];
-        const STEPS: [(u16, u32); 4] = [(3, 5), (4, 9), (3, 5), (5, 9)];
-        const RUN: [(u16, u32); 4] = [(3, 3), (4, 5), (3, 3), (5, 5)];
         let (x, y) = self.body.px();
         let flap = [1, 2, 1, 0][(self.time / 5 % 4) as usize];
-        let standing = |w: &World| w.terrain.surface(x, y - DEVIL_STANDS, 12, 8);
+        if self.stage >= devil::HOVERS && dx.abs() > DEVIL_REACH {
+            // Arthur has run away: it comes back behind him.
+            self.body.x = px(w.target.0 - dx.signum() * DEVIL_REACH);
+            self.face(w.target.0);
+            self.health = health(self.kind);
+            self.enter(devil::BRAKES);
+            self.body.vx = self.side() * 1024;
+            self.body.vy = 0;
+            return;
+        }
         match self.stage {
             devil::PERCHED => {
                 let step = self.time % 112;
@@ -504,22 +546,43 @@ impl Actor {
             devil::HOVERS => {
                 self.frame = flap;
                 self.face(w.target.0);
-                if self.time == 30 && w.rng.below(2) == 0 {
+                if self.time == 1 {
+                    self.age = w.rng.below(3);
+                }
+                let plan = DEVIL_PLANS[self.age as usize % 3];
+                if plan > STARS_AT + 32 && self.time == STARS_AT {
                     self.throw_stars(w, dy);
                 }
-                if self.time >= 97 {
-                    let ground = w.terrain.surface(x, y - DEVIL_STANDS, 8, 200).is_some();
-                    if ground && w.rng.below(3) == 0 {
-                        self.body.vx = 0;
-                        self.body.vy = 0;
-                        self.enter(devil::LANDS);
+                if self.time >= plan {
+                    if plan == DEVIL_PLANS[1] {
+                        (self.body.vx, self.body.vy) = (0, 0);
+                        self.enter(devil::DESCENDS);
                     } else {
-                        // Down to Arthur's height by the time it gets to him.
-                        let time = (dx.abs() * 256 / 896).max(20);
-                        let drop = px(dy.min(0) + 4);
-                        self.home = (2 * drop / time, time);
-                        self.enter(devil::SWOOPS);
+                        self.swoop(dx, dy);
                     }
+                }
+            }
+            devil::DESCENDS => {
+                self.frame = flap;
+                self.body.vy = (self.body.vy - 32).max(-640);
+                self.body.advance();
+                self.settle(w);
+                let low = y <= w.target.1 + 14;
+                if self.stage == devil::DESCENDS && low {
+                    self.body.vy = 0;
+                    self.age = w.rng.below(2);
+                    self.enter(devil::AIMS);
+                }
+            }
+            devil::AIMS => {
+                self.frame = flap;
+                self.face(w.target.0);
+                let plan = DEVIL_AIMS[self.age as usize % 2];
+                if plan > SHOT_AT + 3 && self.time == SHOT_AT {
+                    self.shoot(w, dy);
+                }
+                if self.time >= plan {
+                    self.swoop(dx, dy);
                 }
             }
             devil::SWOOPS => {
@@ -541,18 +604,12 @@ impl Actor {
             devil::BRAKES => {
                 self.frame = flap;
                 let slower = self.body.vx.abs() - 128;
-                self.body.vx = self.side() * slower.max(0);
+                self.body.vx = self.body.vx.signum() * slower.max(0);
                 self.body.vy = (self.body.vy + 40).min(1000);
                 self.body.advance();
                 if slower <= 0 {
                     self.enter(devil::HOVERS);
                 }
-            }
-            devil::LANDS => {
-                self.frame = 1;
-                self.body.vy = (self.body.vy - 128).max(-1920);
-                self.body.advance();
-                self.settle(w);
             }
             devil::TAKES_OFF => {
                 self.frame = 1 + u16::from(self.time > 5);
@@ -568,69 +625,95 @@ impl Actor {
                     self.body.x -= self.side() * 360;
                 }
                 if self.time >= 12 {
-                    let grounded = standing(w).is_some();
-                    self.enter(if grounded {
+                    let ground = w.terrain.surface(x, y - DEVIL_STANDS, 12, 8);
+                    self.enter(if ground.is_some() {
                         devil::STANDS
                     } else {
                         devil::HOVERS
                     });
                 }
             }
-            _ => self.devil_on_foot(w, dx, &STEPS, &RUN),
+            _ => self.devil_on_foot(w, dx, dy),
         }
     }
 
-    fn devil_on_foot(&mut self, w: &mut World, dx: i32, steps: &[(u16, u32)], run: &[(u16, u32)]) {
-        let body = bounds(0, 0, 10, DEVIL_STANDS);
+    /// Flies to Arthur's height by the time it gets to him.
+    fn swoop(&mut self, dx: i32, dy: i32) {
+        let time = (dx.abs() * 256 / 896).max(20);
+        let drop = px(dy.min(0) + 4);
+        self.home = (2 * drop / time, time);
+        self.enter(devil::SWOOPS);
+    }
+
+    /// On the ground it steps back, attacks, comes closer and rests.
+    fn devil_on_foot(&mut self, w: &mut World, dx: i32, dy: i32) {
+        const STEPS: [(u16, u32); 4] = [(3, 5), (4, 9), (3, 5), (5, 9)];
+        const RUN: [(u16, u32); 4] = [(3, 3), (4, 5), (3, 3), (5, 5)];
+        const WALK_SPEED: i32 = 208;
+        const DASH_SPEED: i32 = 880;
+        const DASH_TIME: u32 = 90;
+        const TAUNT_TIME: u32 = 15;
         let cycle = |steps: &[(u16, u32)], time: u32| {
             let total = steps.iter().map(|s| s.1).sum::<u32>();
             at_time(steps, time % total).map_or(3, |i| steps[i].0)
         };
         self.body.vy = 0;
+        if self.stage != devil::DASHES {
+            self.face(w.target.0);
+        }
+        self.body.vx = self.side()
+            * match self.stage {
+                devil::RETREATS => -WALK_SPEED,
+                devil::COMES => WALK_SPEED,
+                devil::DASHES => DASH_SPEED,
+                _ => 0,
+            };
+        self.frame = match self.stage {
+            devil::RETREATS | devil::COMES => cycle(&STEPS, self.time),
+            devil::DASHES => cycle(&RUN, self.time),
+            devil::TAUNTS => 6,
+            _ => 3,
+        };
+        let before = self.body;
+        let body = bounds(0, 0, 10, DEVIL_STANDS);
+        if !w.terrain.walk(&mut self.body, body) {
+            // The ground ends here.
+            self.body = before;
+            self.enter(devil::TAKES_OFF);
+            return;
+        }
         match self.stage {
-            devil::WALKS | devil::DASHES => {
-                let (speed, frames) = match self.stage {
-                    devil::WALKS => (208, steps),
-                    _ => (880, run),
-                };
-                self.frame = cycle(frames, self.time);
-                let before = self.body;
-                self.body.vx = self.side() * speed;
-                if !w.terrain.walk(&mut self.body, body) {
-                    self.body = before;
-                    self.enter(devil::TAKES_OFF);
-                    return;
-                }
-                let done = if self.stage == devil::WALKS {
-                    self.time >= 61
-                } else {
-                    // Well past Arthur.
-                    dx * self.side() < -140 || self.time > 100
-                };
-                if done {
-                    self.face(w.target.0);
-                    self.enter(match w.rng.below(4) {
-                        0 => devil::TAUNTS,
-                        1 => devil::DASHES,
-                        2 => devil::TAKES_OFF,
-                        _ => devil::STANDS,
-                    });
-                }
-            }
-            _ => {
-                let taunts = self.stage == devil::TAUNTS;
-                self.frame = if taunts { 6 } else { 3 };
-                if taunts && self.time == 1 {
+            devil::RETREATS if self.time >= self.age => {
+                let taunts = w.rng.below(2) == 0;
+                self.enter(if taunts { devil::TAUNTS } else { devil::DASHES });
+                if taunts {
                     w.events.push(Event::DevilLaughs);
-                }
-                if self.time >= if taunts { 15 } else { 48 } {
-                    self.face(w.target.0);
-                    let walks = w.rng.below(2) == 0;
-                    // Some of its steps are away from Arthur.
-                    self.right ^= walks && w.rng.below(3) == 0;
-                    self.enter(if walks { devil::WALKS } else { devil::DASHES });
+                    self.shoot(w, dy);
                 }
             }
+            devil::TAUNTS if self.time >= TAUNT_TIME => {
+                self.age = 61;
+                self.enter(devil::COMES);
+            }
+            devil::DASHES if self.time >= DASH_TIME => {
+                self.age = 31;
+                self.enter(devil::COMES);
+            }
+            devil::COMES if self.time >= self.age => {
+                self.age = [48, 80][w.rng.below(2) as usize];
+                self.enter(devil::STANDS);
+            }
+            devil::STANDS if self.time >= self.age => {
+                self.age = 61;
+                // When Arthur is far above or below, it flies to him.
+                let flies = dy.abs() > 60 || dx.abs() > 200;
+                self.enter(if flies {
+                    devil::TAKES_OFF
+                } else {
+                    devil::RETREATS
+                });
+            }
+            _ => {}
         }
     }
 
@@ -644,24 +727,37 @@ impl Actor {
             self.body.y = px(ground + DEVIL_STANDS);
             self.body.vy = 0;
             self.face(w.target.0);
-            self.enter(devil::WALKS);
+            self.age = 30;
+            self.enter(devil::RETREATS);
         } else if y < w.camera.1 + 40 {
             // There is no ground here.
             self.enter(devil::TAKES_OFF);
         }
     }
 
+    /// Three star men from high in the air, or shots when Arthur is at the same height.
     fn throw_stars(&self, w: &mut World, dy: i32) {
-        let (x, y) = self.body.px();
-        let side = self.side();
-        if dy.abs() < 24 {
-            let glint = Actor::new(Kind::Glint, x, y).moving(side * 768, 0);
-            w.spawned.push(glint);
+        if dy > -60 {
+            self.shoot(w, dy);
             return;
         }
+        let (x, y) = self.body.px();
         for (vx, vy) in [(768, 0), (542, -542), (0, -768)] {
-            let star = Actor::new(Kind::StarMan, x + side * 12, y);
-            w.spawned.push(star.moving(side * vx, vy));
+            let star = Actor::new(Kind::StarMan, x + self.side() * 4, y);
+            w.spawned.push(star.moving(self.side() * vx, vy));
+        }
+    }
+
+    /// One shot, or three that spread.
+    fn shoot(&self, w: &mut World, dy: i32) {
+        const SPREAD: [(i32, i32); 3] = [(768, 0), (542, 542), (542, -542)];
+        let count = [1, 3][w.rng.below(2) as usize];
+        let (x, y) = self.body.px();
+        for (vx, vy) in SPREAD.into_iter().take(count) {
+            let below = count == 1 && dy < -40;
+            let (vx, vy) = if below { SPREAD[2] } else { (vx, vy) };
+            let shot = Actor::new(Kind::Glint, x + self.side() * 3, y);
+            w.spawned.push(shot.moving(self.side() * vx, vy));
         }
     }
 
@@ -701,7 +797,7 @@ impl Actor {
                 self.enter(devil::HIT);
                 w.events.push(Event::BossHit);
             }
-            Kind::Devil { .. } | Kind::Turtle | Kind::Plant | Kind::Antlion => {
+            Kind::Devil { .. } | Kind::Turtle | Kind::Plant | Kind::StarMan => {
                 w.events.push(Event::BossHit);
             }
             _ => {}
@@ -766,6 +862,7 @@ impl Actor {
                     table::JET
                 }
             }
+            Kind::Key => table::KEY,
             Kind::Ember => table::EMBER,
             Kind::Spit => table::SPIT,
             _ => return None,
@@ -783,14 +880,19 @@ impl Actor {
         })
     }
 
-    /// A bat of fire that comes from the right: its height decides the curve.
-    pub fn bat(pot: bool, x: i32, camera_y: i32, curve: u32) -> Self {
-        let (height, vx, vy, turn) = [
+    /// A bat of fire that comes from a side. How high it appears decides its curve.
+    pub fn bat(pot: bool, x: i32, camera_y: i32, height: usize, from_left: bool) -> Self {
+        // Height over the camera, speed and turn.
+        const CURVES: [(i32, i32, i32, i32); 5] = [
+            (64, -423, 73, 4),
             (96, -425, -64, 4),
-            (128, -352, -284, 5),
-            (160, -399, -133, 3),
-        ][curve as usize % 3];
-        let mut bat = Self::new(Kind::Bat { pot }, x, camera_y + height).moving(vx, vy);
+            (128, -399, -133, 3),
+            (160, -352, -284, 5),
+            (192, -399, -133, 3),
+        ];
+        let (height, vx, vy, turn) = CURVES[height % CURVES.len()];
+        let side = if from_left { -1 } else { 1 };
+        let mut bat = Self::new(Kind::Bat { pot }, x, camera_y + height).moving(side * vx, vy);
         bat.home.0 = turn;
         bat
     }
@@ -804,12 +906,5 @@ impl Actor {
             turtle::RUNS
         });
         runner
-    }
-
-    /// A devil that is already flying.
-    pub fn flying_devil(x: i32, y: i32) -> Self {
-        let mut devil = Self::new(Kind::Devil { perched: false }, x, y);
-        devil.enter(devil::HOVERS);
-        devil
     }
 }

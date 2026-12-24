@@ -87,12 +87,15 @@ pub const INSECTS: std::ops::Range<i32> = 1960..2650;
 pub const BATS: std::ops::Range<i32> = 4260..5600;
 /// The fire above the town spills here.
 pub const SPILLS: std::ops::Range<i32> = 4800..5650;
-/// Another devil comes when there is none.
-pub const DEVILS: std::ops::Range<i32> = 4250..6250;
-
 /// Where the boss waits, and where Arthur has to be to wake it up.
 pub const BOSS: (i32, i32) = (6466, 320);
 pub const BOSS_TRIGGER: i32 = 6278;
+/// Where the key falls, and how far Arthur walks when he has it.
+pub const KEY: (i32, i32) = (6372, 318);
+pub const DOOR: i32 = 6430;
+/// Frames that the key takes to fall. Arthur cannot take it before.
+pub const KEY_FALL: u32 = 61;
+pub const BONUS: u32 = 5000;
 
 const fn decor(look: Look, frame: u16) -> Kind {
     Kind::Decor { look, frame }

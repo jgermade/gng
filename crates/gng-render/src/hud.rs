@@ -99,11 +99,19 @@ impl Frame {
         }
         match game.phase() {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
+            Phase::Play if game.key_waits() => {
+                self.text(game, 19, 11, "TAKE A KEY", LABEL);
+                self.text(game, 16, 12, "FOR COMING IN !", LABEL);
+            }
+            Phase::Clear if game.door_open().is_some() => {
+                self.text(game, 17, 11, "CLEAR BONUS !", LABEL);
+                self.text(game, 26, 13, "5000", NUMBER);
+                if game.left() {
+                    self.centered(game, 16, "THE NEXT STAGE IS NOT READY YET", LABEL);
+                }
+            }
             Phase::Clear => {
                 self.centered(game, 12, "STAGE CLEAR", BOX);
-                if game.next_level().is_none() {
-                    self.centered(game, 15, "THE NEXT STAGE IS NOT READY YET", LABEL);
-                }
             }
             Phase::GameOver => self.centered(game, 14, "GAME OVER", BOX),
             _ => {}

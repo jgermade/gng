@@ -53,6 +53,14 @@ const DOOR: Patch = Patch {
     rows: 16,
     bank: TEXT_BANK,
 };
+/// The same flames while they go out.
+const DYING_DOOR: Patch = Patch {
+    first: 0x5_7A74,
+    step: 0x384,
+    rows: 16,
+    bank: TEXT_BANK,
+};
+const DYING_FRAMES: u32 = 4;
 /// Left edge and top of the door, and columns of its flames.
 const DOOR_AT: (i32, i32) = (6416, 416);
 const DOOR_COLUMNS: i32 = 12;
@@ -122,7 +130,8 @@ pub fn front_tile(rom: &Rom, tile: Tile, x: i32, y: i32, time: u32) -> Tile {
 }
 
 /// Small tiles in front of the level: left edge and top in world pixels, and tile.
-pub fn flames(rom: &Rom, camera_x: i32, time: u32) -> Vec<(i32, i32, Tile)> {
+/// `open` is the time since the door opened, if it did.
+pub fn flames(rom: &Rom, camera_x: i32, time: u32, open: Option<u32>) -> Vec<(i32, i32, Tile)> {
     let mut out = Vec::new();
     let frame = time / 5;
     let columns = (camera_x / 8)..=(camera_x / 8 + 48);
@@ -136,9 +145,14 @@ pub fn flames(rom: &Rom, camera_x: i32, time: u32) -> Vec<(i32, i32, Tile)> {
             }
         }
         let part = column - DOOR_AT.0 / 8;
+        let (patch, step) = match open {
+            Some(time) if time / 5 >= DYING_FRAMES => continue,
+            Some(time) => (&DYING_DOOR, time / 5),
+            None => (&DOOR, frame % 3),
+        };
         if (0..DOOR_COLUMNS).contains(&part) {
             out.extend((0..DOOR.rows).map(|row| {
-                let tile = DOOR.tile(rom, frame % 3, part, row);
+                let tile = patch.tile(rom, step, part, row);
                 (x, DOOR_AT.1 - row * 8, tile)
             }));
         }
@@ -190,7 +204,10 @@ mod tests {
     #[test]
     fn lava_only_fills_its_gaps() {
         let rom = Rom::from_regions(vec![0; 0x10_0000], &[]);
-        assert!(flames(&rom, 4000, 0).is_empty());
-        assert_eq!(flames(&rom, 5400, 0).len(), 49 * 4);
+        assert!(flames(&rom, 4000, 0, None).is_empty());
+        assert_eq!(flames(&rom, 5400, 0, None).len(), 49 * 4);
+        // The door burns until some frames after it opens.
+        assert!(!flames(&rom, 6300, 0, Some(0)).is_empty());
+        assert!(flames(&rom, 6300, 0, Some(20)).is_empty());
     }
 }

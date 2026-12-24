@@ -105,7 +105,7 @@ impl Lion {
     }
 
     pub fn defeated(&self) -> bool {
-        self.state == State::Dying && self.time > 150
+        self.state == State::Dying && self.time > 66
     }
 
     pub fn position(&self) -> (i32, i32) {
@@ -228,7 +228,6 @@ impl Lion {
             let mut spit = Actor::new(Kind::Spit, x, y);
             spit.right = self.right;
             w.spawned.push(spit);
-            w.events.push(Event::LionBreathes);
         }
         if !breathes && self.safe == 0 {
             // Some steps back and some forward, always facing Arthur.

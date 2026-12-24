@@ -47,6 +47,8 @@ pub enum Event {
     Jump,
     Land,
     Throw,
+    /// A bottle of fire breaks on the ground.
+    Shatter,
     /// Energy gathers around Arthur.
     Charge,
     /// A part of the magic of a weapon starts.
@@ -76,7 +78,6 @@ pub enum Event {
     BossFire,
     BossDie,
     LionLands,
-    LionBreathes,
     LionDies,
     Clear,
     GameOver,
@@ -134,9 +135,14 @@ pub struct Game {
     score: u32,
     best: u32,
     spawn_timer: u32,
-    /// Frames until the burning ceiling of the second stage spills, and until a devil comes.
+    /// Frames until the burning ceiling of the second stage spills.
     fire_timer: u32,
-    devil_timer: u32,
+    /// Fire bats seen, which gives the pause until the next one.
+    bats: usize,
+    /// The second boss has left its key.
+    key_falls: bool,
+    /// Frames since Arthur went through the door.
+    door_wait: u32,
     /// Frames that Arthur has been under the rain.
     rain: u32,
     /// Chance for the weather, apart so that it does not change the game.
@@ -182,7 +188,9 @@ impl Game {
             best: 35_000,
             spawn_timer: 0,
             fire_timer: 0,
-            devil_timer: 0,
+            bats: 0,
+            key_falls: false,
+            door_wait: 0,
             rain: 0,
             wind: Rng::new(0x1A11),
             chests: 0,
@@ -295,7 +303,9 @@ impl Game {
         self.boss = Boss::of_level(self.level_index);
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
-        self.devil_timer = 300;
+        self.bats = 0;
+        self.key_falls = false;
+        self.door_wait = 0;
         self.spawn_timer = 60;
         self.chests = 0;
         self.center_camera();
@@ -375,6 +385,7 @@ impl Game {
                 }
             }
             Phase::Play => self.play(input, pressed),
+            Phase::Clear if self.level_index == 1 => self.leave_town(start),
             Phase::Clear if self.next_level().is_some() => {
                 if self.time > 120 && start || self.time > 300 {
                     self.checkpoint = 0;
@@ -395,6 +406,46 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// With the key in his hand, Arthur celebrates and goes through the door.
+    fn leave_town(&mut self, start: bool) {
+        const STANDS: u32 = 23;
+        const CHEERS: u32 = 143;
+        self.player.safe = 2;
+        if self.player.body.px().0 >= stage2::DOOR {
+            // The next stage does not exist yet.
+            self.door_wait += 1;
+            if self.door_wait > 60 && start || self.door_wait > 600 {
+                self.best = self.best.max(self.score);
+                self.checkpoint = 0;
+                self.select_level(0);
+                self.enter(Phase::Title);
+            }
+            return;
+        }
+        if self.time == STANDS {
+            self.player.cheer(&self.rom);
+        } else if self.time == CHEERS {
+            self.player.rest(&self.rom);
+        }
+        let input = if self.time > CHEERS { Input::RIGHT } else { 0 };
+        self.play(Input(input), Input::default());
+    }
+
+    /// Whether the second boss has left its key and nobody has taken it.
+    pub fn key_waits(&self) -> bool {
+        self.key_falls && self.phase == Phase::Play
+    }
+
+    /// Frames since the key opened the door of the second stage, putting out its fire.
+    pub fn door_open(&self) -> Option<u32> {
+        (self.level_index == 1 && self.phase == Phase::Clear).then_some(self.time)
+    }
+
+    /// True when Arthur has gone through that door.
+    pub fn left(&self) -> bool {
+        self.door_wait > 0
     }
 
     fn play(&mut self, input: Input, pressed: Input) {
@@ -659,7 +710,7 @@ impl Game {
         let mut born = Vec::new();
         if self.spawn_timer > 0 {
         } else if stage2::TURTLES.contains(&x) {
-            self.spawn_timer = 60 + self.rng.below(60);
+            self.spawn_timer = 120 + self.rng.below(60);
             if count(|k| matches!(k, Kind::Rock { .. } | Kind::Turtle)) < 3 {
                 let from_left = x > 200 && self.rng.below(4) == 0;
                 let from = if from_left { cx - 8 } else { cx + SCREEN_W };
@@ -688,23 +739,25 @@ impl Game {
                 born.push(insect);
             }
         } else if stage2::BATS.contains(&x) {
-            self.spawn_timer = 83 + self.rng.below(40);
-            let pot = self.rng.below(3) == 0;
-            let curve = self.rng.below(3);
-            born.push(Actor::bat(pot, cx + SCREEN_W - 2, cy, curve));
+            // Under the burning ceiling there are fewer, from both sides.
+            const PAUSES: [u32; 4] = [83, 103, 203, 123];
+            let town = stage2::SPILLS.contains(&x);
+            self.spawn_timer = if town {
+                380 + self.rng.below(66)
+            } else {
+                PAUSES[self.bats % PAUSES.len()]
+            };
+            self.bats += 1;
+            let pot = self.rng.below(4) == 0;
+            let height = self.rng.below(5) as usize;
+            let from_left = town && self.rng.below(2) == 0;
+            let from = if from_left { cx + 2 } else { cx + SCREEN_W - 2 };
+            born.push(Actor::bat(pot, from, cy, height, from_left));
         }
         if self.fire_timer == 0 && stage2::SPILLS.contains(&x) {
-            self.fire_timer = 60 + 45 * self.rng.below(4);
-            let at = x - 96 + 48 * self.rng.below(7) as i32;
+            self.fire_timer = 70 + 35 * self.rng.below(5);
+            let at = x - 144 + 48 * self.rng.below(8) as i32;
             born.push(Actor::new(Kind::Furnace { rises: false }, at, 480));
-        }
-        if count(|k| matches!(k, Kind::Devil { .. })) > 0 {
-            self.devil_timer = 300;
-        } else if stage2::DEVILS.contains(&x) {
-            self.devil_timer = self.devil_timer.saturating_sub(1);
-            if self.devil_timer == 0 {
-                born.push(Actor::flying_devil(cx - 16, y + 90));
-            }
         }
         self.actors.extend(born.into_iter().map(|a| (a, None)));
     }
@@ -791,6 +844,9 @@ impl Game {
         let mut flames = Vec::new();
         for shot in &mut self.shots {
             shot.step(&terrain, self.camera, world.target, &mut flames);
+            if shot.shatters() {
+                world.events.push(Event::Shatter);
+            }
             let Some(bounds) = shot.bounds(&self.rom).filter(|_| !shot.remove) else {
                 continue;
             };
@@ -816,11 +872,11 @@ impl Game {
                 if let (true, Some(slot)) = (actor.remove, *slot) {
                     self.slots[slot] = Slot::Killed;
                 }
-                world.events.push(if actor.remove || killed {
-                    Event::Kill
-                } else {
-                    Event::Clang
-                });
+                if actor.remove || killed {
+                    world.events.push(Event::Kill);
+                } else if world.events.last() != Some(&Event::BossHit) {
+                    world.events.push(Event::Clang);
+                }
             } else {
                 continue;
             }
@@ -929,6 +985,22 @@ impl Game {
                 }
             }
         }
+        let key = self.actors.iter_mut().find(|(a, _)| {
+            let reach = crate::physics::bounds(0, 0, 8, 12);
+            a.kind == Kind::Key
+                && a.time > stage2::KEY_FALL
+                && overlap(a.body.px(), reach, at, hurt)
+        });
+        if let Some((key, _)) = key {
+            key.remove = true;
+            self.score += stage2::BONUS;
+            if self.player.armor == Armor::None {
+                self.player.wear(&self.rom, Armor::Steel);
+            }
+            self.events.push(Event::Pickup);
+            self.enter(Phase::Clear);
+            return;
+        }
         match picked {
             Some(Item::Weapon(w)) => self.player.weapon = w,
             Some(Item::Armor(armor)) => self.player.wear(&self.rom, armor),
@@ -1023,7 +1095,16 @@ impl Game {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
-        if self.boss.as_ref().is_some_and(Boss::defeated) {
+        let defeated = self.boss.as_ref().is_some_and(Boss::defeated);
+        if defeated && self.level_index == 1 {
+            // The stage goes on until Arthur takes the key.
+            if !self.key_falls {
+                self.key_falls = true;
+                self.events.push(Event::Clear);
+                let (x, y) = self.boss.as_ref().map_or((0, 0), Boss::position);
+                self.actors.push((Actor::new(Kind::Key, x, y), None));
+            }
+        } else if defeated {
             self.score += 10_000 + self.hud().seconds * 100;
             self.events.push(Event::Clear);
             self.enter(Phase::Clear);

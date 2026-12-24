@@ -196,7 +196,7 @@ impl Frame {
         });
         if second_level {
             let palettes = rom.palettes(town::FLAME_PALETTES);
-            for (x, y, tile) in town::flames(rom, camera.0, time) {
+            for (x, y, tile) in town::flames(rom, camera.0, time, game.door_open()) {
                 let at = (x - camera.0, screen_y(y, camera.1));
                 self.tile(at.0, at.1, 8, tile, &palettes, |row| {
                     rom.tile8_row(tile.code, row)

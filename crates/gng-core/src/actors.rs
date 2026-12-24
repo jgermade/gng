@@ -60,6 +60,7 @@ pub mod table {
     pub const JET_SPLASH: u32 = 0x4_6932;
     pub const EMBER: u32 = 0x3_4A46;
     pub const SPIT: u32 = 0x3_487A;
+    pub const KEY: u32 = 0x4_B066;
 }
 
 /// Terrain box of walking creatures.
@@ -183,6 +184,8 @@ pub enum Kind {
     Ember,
     /// Fire that the boss breathes.
     Spit,
+    /// Opens the door that the boss guarded.
+    Key,
 }
 
 #[derive(Debug, Clone)]
@@ -419,7 +422,13 @@ impl Actor {
             Kind::Pillar => return Some(bounds(0, 8, 14, 24)),
             // It has no box in the ROM, but weapons bounce on it.
             Kind::Rock { .. } => return Some(bounds(0, 0, 12, 12)),
-            Kind::Flame | Kind::Jet { .. } | Kind::Furnace { .. } | Kind::Eye | Kind::Spit => true,
+            Kind::Flame
+            | Kind::Jet { .. }
+            | Kind::Furnace { .. }
+            | Kind::Eye
+            | Kind::Spit
+            | Kind::ThrownSkull
+            | Kind::Glint => true,
             // Only when it opens its cape.
             Kind::Magician => return (self.stage == 1).then_some(bounds(0, 0, 10, 18)),
             Kind::Reaper { stone } => match self.stage {
@@ -704,8 +713,14 @@ impl Actor {
         // Forget things that are far away; placed ones come back with the level.
         let (sx, sy) = (self.body.px().0 - w.camera.0, self.body.px().1 - w.camera.1);
         // The windmill is wider than its place.
-        let margin = if self.kind == Kind::Windmill { 100 } else { 0 };
-        self.remove |= !(-96 - margin..480 + margin).contains(&sx) || !(-48..=460).contains(&sy);
+        // A devil that flies finds Arthur by itself.
+        let margin = match self.kind {
+            Kind::Windmill => 100,
+            Kind::Devil { .. } if self.stage > 0 => 300,
+            _ => 0,
+        };
+        self.remove |=
+            !(-96 - margin..480 + margin).contains(&sx) || !(-48 - margin / 2..=460).contains(&sy);
     }
 
     fn reaper(&mut self, w: &mut World, stone: bool, dx: i32) {

@@ -139,7 +139,7 @@ pub struct Game {
     fire_timer: u32,
     /// Fire bats seen, which gives the pause until the next one.
     bats: usize,
-    /// The second boss has left its key.
+    /// The boss has left its key.
     key_falls: bool,
     /// Frames since Arthur went through the door.
     door_wait: u32,
@@ -385,19 +385,8 @@ impl Game {
                 }
             }
             Phase::Play => self.play(input, pressed),
-            Phase::Clear if self.level_index == 1 => self.leave_town(start),
-            Phase::Clear if self.next_level().is_some() => {
-                if self.time > 120 && start || self.time > 300 {
-                    self.checkpoint = 0;
-                    // Arthur goes on as he is.
-                    let armor = self.player.armor;
-                    self.select_level(self.level_index + 1);
-                    self.player.wear(&self.rom, armor);
-                    self.events.push(Event::Appear);
-                    self.enter(Phase::Ready);
-                }
-            }
-            Phase::Clear | Phase::GameOver => {
+            Phase::Clear => self.leave(start),
+            Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
                     self.best = self.best.max(self.score);
                     self.checkpoint = 0;
@@ -409,14 +398,26 @@ impl Game {
     }
 
     /// With the key in his hand, Arthur celebrates and goes through the door.
-    fn leave_town(&mut self, start: bool) {
-        const STANDS: u32 = 23;
-        const CHEERS: u32 = 143;
+    fn leave(&mut self, start: bool) {
+        /// Frames until the next stage appears.
+        const PAUSE: u32 = 22;
         self.player.safe = 2;
-        if self.player.body.px().0 >= stage2::DOOR {
-            // The next stage does not exist yet.
+        let stands = self.stage().map_or(0, |s| s.ending.stands);
+        let rests = stands + stage::CHEERS;
+        if self.time > rests + stage::LEAVES {
             self.door_wait += 1;
-            if self.door_wait > 60 && start || self.door_wait > 600 {
+            if self.next_level().is_some() {
+                if self.door_wait > PAUSE {
+                    self.checkpoint = 0;
+                    // Arthur goes on as he is.
+                    let armor = self.player.armor;
+                    self.select_level(self.level_index + 1);
+                    self.player.wear(&self.rom, armor);
+                    self.events.push(Event::Appear);
+                    self.enter(Phase::Ready);
+                }
+            } else if self.door_wait > 60 && start || self.door_wait > 600 {
+                // The next stage does not exist yet.
                 self.best = self.best.max(self.score);
                 self.checkpoint = 0;
                 self.select_level(0);
@@ -424,23 +425,23 @@ impl Game {
             }
             return;
         }
-        if self.time == STANDS {
+        if self.time == stands {
             self.player.cheer(&self.rom);
-        } else if self.time == CHEERS {
+        } else if self.time == rests {
             self.player.rest(&self.rom);
         }
-        let input = if self.time > CHEERS { Input::RIGHT } else { 0 };
+        let input = if self.time > rests { Input::RIGHT } else { 0 };
         self.play(Input(input), Input::default());
     }
 
-    /// Whether the second boss has left its key and nobody has taken it.
+    /// Whether the boss has left its key and nobody has taken it.
     pub fn key_waits(&self) -> bool {
         self.key_falls && self.phase == Phase::Play
     }
 
-    /// Frames since the key opened the door of the second stage, putting out its fire.
+    /// Frames since the key opened the door of the stage.
     pub fn door_open(&self) -> Option<u32> {
-        (self.level_index == 1 && self.phase == Phase::Clear).then_some(self.time)
+        (self.phase == Phase::Clear).then_some(self.time)
     }
 
     /// True when Arthur has gone through that door.
@@ -985,15 +986,15 @@ impl Game {
                 }
             }
         }
-        let key = self.actors.iter_mut().find(|(a, _)| {
-            let reach = crate::physics::bounds(0, 0, 8, 12);
-            a.kind == Kind::Key
-                && a.time > stage2::KEY_FALL
-                && overlap(a.body.px(), reach, at, hurt)
-        });
+        // Measured: larger than the box that the key has in the ROM.
+        let reach = crate::physics::bounds(-8, 0, 14, 12);
+        let key = self
+            .actors
+            .iter_mut()
+            .find(|(a, _)| a.offers_key() && overlap(a.body.px(), reach, at, hurt));
         if let Some((key, _)) = key {
             key.remove = true;
-            self.score += stage2::BONUS;
+            self.score += stage::KEY_BONUS;
             if self.player.armor == Armor::None {
                 self.player.wear(&self.rom, Armor::Steel);
             }
@@ -1095,19 +1096,13 @@ impl Game {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
-        let defeated = self.boss.as_ref().is_some_and(Boss::defeated);
-        if defeated && self.level_index == 1 {
-            // The stage goes on until Arthur takes the key.
-            if !self.key_falls {
-                self.key_falls = true;
-                self.events.push(Event::Clear);
-                let (x, y) = self.boss.as_ref().map_or((0, 0), Boss::position);
-                self.actors.push((Actor::new(Kind::Key, x, y), None));
-            }
-        } else if defeated {
-            self.score += 10_000 + self.hud().seconds * 100;
+        // The stage goes on until Arthur takes the key.
+        let defeated = self.boss.as_ref().filter(|b| b.defeated());
+        if let Some(boss) = defeated.filter(|_| !self.key_falls) {
+            let from = stage.ending.key_from.unwrap_or(boss.position());
+            self.actors.push((Actor::key(from, &stage.ending), None));
+            self.key_falls = true;
             self.events.push(Event::Clear);
-            self.enter(Phase::Clear);
         }
     }
 

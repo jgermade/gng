@@ -181,10 +181,13 @@ impl Frame {
             },
             |c, r| rom.tile32_row(c, r),
         );
+        let opened = game.door_open();
         let front = |x, y| {
             let water = first_level && y == WATER_Y && x >= WATER_X;
             if water {
                 water_tile(x, time)
+            } else if let Some(tile) = first_level.then(|| gate_tile(rom, x, y, opened)).flatten() {
+                tile
             } else if second_level {
                 town::front_tile(rom, level.front_tile(x, y), x, y, time)
             } else {
@@ -226,6 +229,24 @@ fn water_tile(x: i32, time: u32) -> Tile {
     const CODES: [[u16; 2]; 3] = [[0x224F, 0x2247], [0x2257, 0x2256], [0x225F, 0x225E]];
     let code = CODES[(time / 10 % 3) as usize][(x / 16 % 2) as usize];
     Tile { code, attr: 0x18 }
+}
+
+/// The gate behind the first boss falls apart when Arthur takes the key.
+fn gate_tile(rom: &Rom, x: i32, y: i32, opened: Option<u32>) -> Option<Tile> {
+    const GATE: town::Patch = town::Patch {
+        first: 0x5_A356,
+        step: 0xE4,
+        rows: 8,
+        bank: 0x2000,
+    };
+    /// Left column and top row, in tiles.
+    const AT: (i32, i32) = (328, 11);
+    const COLUMNS: i32 = 7;
+    const FRAMES: u32 = 6;
+    let time = opened?.checked_sub(2)?;
+    let (column, row) = (x.div_euclid(16) - AT.0, AT.1 - y.div_euclid(16));
+    ((0..COLUMNS).contains(&column) && (0..GATE.rows).contains(&row))
+        .then(|| GATE.tile(rom, (time / 8).min(FRAMES - 1), column, row))
 }
 
 /// Lightning is painted in the clouds with dark colors that light up for five frames.

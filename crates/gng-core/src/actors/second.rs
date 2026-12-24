@@ -5,7 +5,9 @@ use super::{at_time, table, Actor, Kind, World};
 use crate::{
     game::Event,
     physics::{bounds, Block},
-    px, stage2, Image, Sprite,
+    px,
+    stage::Ending,
+    Image, Sprite,
 };
 use gng_rom::sprite::Bounds;
 
@@ -51,6 +53,9 @@ mod devil {
     pub const TAKES_OFF: u8 = 12;
     pub const HIT: u8 = 13;
 }
+
+const KEY_JUMP: i32 = 976;
+const KEY_GRAVITY: i32 = 31;
 
 /// Frames that a devil hovers, which tell what it does next: swoop, go down, or throw stars
 /// and swoop.
@@ -348,14 +353,15 @@ impl Actor {
                 w.spawned.push(Actor::new(splash, x, end));
             }
             Kind::Key => {
-                // Falls next to the door.
-                const FALL: i32 = stage2::KEY_FALL as i32;
-                let left = FALL - self.time as i32;
+                // Jumps out of the boss. `home.0` is its height on the ground.
                 self.cycle(0, 2, 7);
-                if left >= 0 {
-                    let (from, to) = (self.home, stage2::KEY);
-                    self.body.x = px(to.0) - px(to.0 - from.0) * left / FALL;
-                    self.body.y = px(to.1) - px(to.1 - from.1) * left / FALL;
+                if self.stage == 0 {
+                    self.body.advance();
+                    self.body.vy -= KEY_GRAVITY;
+                    if self.body.vy < 0 && self.body.px().1 <= self.home.0 {
+                        self.body.y = px(self.home.0);
+                        self.stage = 1;
+                    }
                 }
             }
             Kind::Ember => {
@@ -895,6 +901,21 @@ impl Actor {
         let mut bat = Self::new(Kind::Bat { pot }, x, camera_y + height).moving(side * vx, vy);
         bat.home.0 = turn;
         bat
+    }
+
+    /// The key that a boss leaves.
+    pub fn key(from: (i32, i32), ending: &Ending) -> Self {
+        let to = ending.key_to;
+        // Enough to be there after 64 frames.
+        let (vx, vy) = ((to.0 - from.0) * 4, (to.1 - from.1) * 4 + KEY_JUMP);
+        let mut key = Self::new(Kind::Key, from.0, from.1).moving(vx, vy);
+        key.home.0 = ending.key_rest;
+        key
+    }
+
+    /// Whether it is the key and Arthur can take it: not while it falls.
+    pub fn offers_key(&self) -> bool {
+        self.kind == Kind::Key && self.stage == 1
     }
 
     /// A turtle that crosses the screen on its shell.

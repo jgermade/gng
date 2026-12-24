@@ -101,20 +101,39 @@ impl Frame {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
             Phase::Play if game.key_waits() => {
                 self.text(game, 19, 11, "TAKE A KEY", LABEL);
-                self.text(game, 16, 12, "FOR COMING IN !", LABEL);
-            }
-            Phase::Clear if game.door_open().is_some() => {
-                self.text(game, 17, 11, "CLEAR BONUS !", LABEL);
-                self.text(game, 26, 13, "5000", NUMBER);
-                if game.left() {
-                    self.centered(game, 16, "THE NEXT STAGE IS NOT READY YET", LABEL);
+                // The text of the first stage has one space less.
+                if game.level_index() == 0 {
+                    self.text(game, 17, 12, "FOR COMING IN!", LABEL);
+                } else {
+                    self.text(game, 16, 12, "FOR COMING IN !", LABEL);
+                }
+                if (game.phase_time() / 4).is_multiple_of(2) {
+                    self.arrow(game, 22, 14);
                 }
             }
             Phase::Clear => {
-                self.centered(game, 12, "STAGE CLEAR", BOX);
+                if game.level_index() == 0 {
+                    self.text(game, 18, 11, "CLEAR BONUS!", LABEL);
+                } else {
+                    self.text(game, 17, 11, "CLEAR BONUS !", LABEL);
+                }
+                self.text(game, 26, 13, "5000", NUMBER);
+                if game.left() && game.next_level().is_none() {
+                    self.centered(game, 16, "THE NEXT STAGE IS NOT READY YET", LABEL);
+                }
             }
             Phase::GameOver => self.centered(game, 14, "GAME OVER", BOX),
             _ => {}
+        }
+    }
+
+    /// Points to the door.
+    fn arrow(&mut self, game: &Game, col: i32, row: i32) {
+        for dy in 0..2 {
+            for dx in 0..4 {
+                let code = 0x2624 + (dy * 16 + dx) as u16;
+                self.cell(game, col + dx, row + dy, code, LABEL);
+            }
         }
     }
 

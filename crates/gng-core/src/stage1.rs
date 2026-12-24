@@ -2,13 +2,19 @@
 
 use crate::{
     actors::Kind,
-    stage::{at, Placement, Stage},
+    stage::{at, Ending, Placement, Stage},
 };
 
 pub const STAGE: Stage = Stage {
     placements: &PLACEMENTS,
     checkpoints: &CHECKPOINTS,
     time_limits: &TIME_LIMITS,
+    ending: Ending {
+        key_from: Some((5233, 131)),
+        key_to: (5215, 67),
+        key_rest: 66,
+        stands: 42,
+    },
 };
 
 pub const START: (i32, i32) = (192, 75);

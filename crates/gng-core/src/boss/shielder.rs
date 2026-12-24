@@ -15,7 +15,10 @@ const HEAD_ARM: u32 = 0x2_2FFA;
 const FREE_ARM: u32 = 0x2_3A8E;
 const TAIL: u32 = 0x2_3CCC;
 const HEAD: u32 = 0x2_14E2;
+const EXPLOSION: u32 = 0x3_B278;
 const FLOOR_Y: i32 = 112;
+/// When the body falls apart, in frames after its last wound.
+const BODY_FALLS: u32 = 124;
 const HEALTH: u8 = 22;
 
 /// Poses of the arm that holds the head: arm frame, head position relative to the hips and
@@ -80,7 +83,7 @@ impl Shielder {
 
     /// True when its death is over.
     pub fn defeated(&self) -> bool {
-        self.state == State::Dying && self.time > 150
+        self.state == State::Dying && self.time >= 200
     }
 
     pub fn position(&self) -> (i32, i32) {
@@ -112,25 +115,33 @@ impl Shielder {
             }
             State::Fighting => self.fight(w),
             State::Dying => {
+                let (x, y) = self.body.px();
                 if self.time == 1 {
+                    // The head bursts in smoke.
+                    let smoke = Kind::Effect {
+                        table: EXPLOSION,
+                        first: 6,
+                        last: 11,
+                        ticks: 5,
+                    };
+                    w.spawned.push(Actor::new(smoke, x - 36, y + 8));
+                }
+                if matches!(self.time, 46 | 62 | 110 | 198) {
                     w.events.push(Event::BossDie);
                 }
-                if self.time.is_multiple_of(8) && self.time < 140 {
-                    // Scatter explosions over the body without needing randomness.
-                    let (x, y) = self.body.px();
-                    let k = self.time as i32 / 8;
+                if (27..200).contains(&self.time) && self.time.is_multiple_of(4) {
+                    // Scatter explosions without needing randomness, lower when only the legs
+                    // are left.
+                    let k = self.time as i32 / 4;
+                    let low = if self.time < BODY_FALLS { -10 } else { -45 };
                     let boom = Kind::Effect {
-                        table: 0x7_0408,
-                        first: 37,
-                        last: 42,
-                        ticks: 4,
+                        table: EXPLOSION,
+                        first: 13,
+                        last: 17,
+                        ticks: 9,
                     };
-                    w.events.push(Event::BossFire);
-                    w.spawned.push(Actor::new(
-                        boom,
-                        x - 48 + k * 37 % 90,
-                        y - 40 + k * 53 % 100,
-                    ));
+                    let (dx, dy) = (k * 37 % 112 - 52, k * 23 % 60 + low);
+                    w.spawned.push(Actor::new(boom, x + dx, y + dy));
                 }
             }
         }
@@ -225,7 +236,29 @@ impl Shielder {
             part(HEAD_ARM, 1, -36, 40);
             return;
         }
-        if self.state == State::Dying && (self.time > 120 || self.time / 2 % 2 == 1) {
+        if self.state == State::Dying {
+            // The head goes first. The rest blinks, and falls or disappears by turns.
+            let time = self.time;
+            let blinks = |from, to| (from..to).contains(&time) && matches!(time % 4, 1 | 2);
+            let drop = |from: u32| {
+                let n = time.saturating_sub(from) as i32;
+                -(n * 2 + n * n / 5)
+            };
+            if time <= 188 && !blinks(61, 188) {
+                part(TAIL, 0, 0, 0);
+            }
+            if time <= 106 && !blinks(61, 92) {
+                part(FREE_ARM, 0, 13, 42 + drop(92));
+            }
+            if time <= 198 && !blinks(125, 198) {
+                part(LEGS, 4, 0, 0);
+            }
+            if time <= 138 && !blinks(61, BODY_FALLS) {
+                part(TORSO, 0, 0, 40 + drop(BODY_FALLS));
+            }
+            if time <= 118 {
+                part(HEAD_ARM, 2, -36, 40 + drop(109));
+            }
             return;
         }
         let walking = self.breath == 0 && self.body.vx != 0;

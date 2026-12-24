@@ -326,6 +326,10 @@ impl Actor {
             Kind::Pigman => 6,
             _ => second::health(kind),
         };
+        let frame = match kind {
+            Kind::Effect { first, .. } => first,
+            _ => 0,
+        };
         Self {
             kind,
             body: Body::at(x, y),
@@ -333,7 +337,7 @@ impl Actor {
             stage: 0,
             time: 0,
             age: 0,
-            frame: 0,
+            frame,
             right: false,
             health,
             pot: false,
@@ -404,7 +408,7 @@ impl Actor {
     pub fn harm(&self, rom: &Rom) -> Option<Bounds> {
         let harmless = match self.kind {
             Kind::Reaper { .. } => self.stage != 1,
-            Kind::Fire | Kind::Chest => true,
+            Kind::Fire | Kind::Chest | Kind::Key => true,
             Kind::Pigman => self.stage == pig::HIT,
             Kind::Fireball { .. } => return Some(bounds(0, 0, 6, 6)),
             Kind::Pillar => true,
@@ -428,6 +432,7 @@ impl Actor {
             | Kind::Eye
             | Kind::Spit
             | Kind::ThrownSkull
+            | Kind::Key
             | Kind::Glint => true,
             // Only when it opens its cape.
             Kind::Magician => return (self.stage == 1).then_some(bounds(0, 0, 10, 18)),

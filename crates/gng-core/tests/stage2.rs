@@ -201,6 +201,8 @@ fn arthur_keeps_his_things_from_the_first_stage() {
         let fire = if t % 14 < 2 { Input::FIRE } else { 0 };
         let jump = if t % 90 < 2 { Input::JUMP } else { 0 };
         let aim = match g.player().body.px().0 {
+            // The key is on the right.
+            _ if g.key_waits() => Input::RIGHT,
             _ if t % 50 == 0 => Input::RIGHT,
             5061.. => Input::LEFT,
             ..4990 => Input::RIGHT,
@@ -213,7 +215,8 @@ fn arthur_keeps_his_things_from_the_first_stage() {
         }
     }
     let score = g.hud().score;
-    for _ in 0..400 {
+    assert_eq!(g.phase(), Phase::Clear);
+    for _ in 0..240 {
         g.step(Input(0));
     }
     assert_eq!((g.level_index(), g.phase()), (1, Phase::Ready));

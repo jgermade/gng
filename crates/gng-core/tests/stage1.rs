@@ -84,7 +84,36 @@ fn the_stage_can_be_completed() {
         }
     }
     assert!(cleared, "boss alive, Arthur at {:?}", g.player().body.px());
-    assert!(g.hud().score >= score + 10_000);
+    // The key jumps out of the boss, and can be taken when it falls.
+    assert!(g.key_waits());
+    assert_eq!(g.hud().score, score);
+    g.dress(Armor::None);
+    let mut taken = None;
+    for t in 0..400 {
+        g.protect(9);
+        g.step(Input(Input::RIGHT));
+        if g.phase() == Phase::Clear {
+            taken = Some(t);
+            break;
+        }
+    }
+    assert!(taken.is_some_and(|t| t > 60), "{taken:?}");
+    let x = g.player().body.px().0;
+    assert!((5185..=5195).contains(&x), "{x}");
+    // Always the same points, whatever the clock says, and an armor.
+    assert_eq!(g.hud().score, score + 5000);
+    assert_eq!(g.player().armor, Armor::Steel);
+    // He walks through the gate to the next stage.
+    for _ in 0..211 {
+        g.step(Input(0));
+    }
+    let walked = g.player().body.px().0 - x;
+    assert!((76..=86).contains(&walked), "{walked}");
+    for _ in 0..30 {
+        g.step(Input(0));
+    }
+    assert_eq!((g.level_index(), g.phase()), (1, Phase::Ready));
+    assert_eq!(g.hud().score, score + 5000);
 }
 
 #[test]

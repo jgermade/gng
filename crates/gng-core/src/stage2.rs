@@ -2,13 +2,19 @@
 
 use crate::{
     actors::{second::Look, Kind},
-    stage::{at, Placement, Stage},
+    stage::{at, Ending, Placement, Stage},
 };
 
 pub const STAGE: Stage = Stage {
     placements: &PLACEMENTS,
     checkpoints: &[(192, 75), (3984, 331)],
     time_limits: &[180, 150],
+    ending: Ending {
+        key_from: None,
+        key_to: (6363, 323),
+        key_rest: 318,
+        stands: 23,
+    },
 };
 
 /// From here on the camera does not go down to the caves.
@@ -90,12 +96,6 @@ pub const SPILLS: std::ops::Range<i32> = 4800..5650;
 /// Where the boss waits, and where Arthur has to be to wake it up.
 pub const BOSS: (i32, i32) = (6466, 320);
 pub const BOSS_TRIGGER: i32 = 6278;
-/// Where the key falls, and how far Arthur walks when he has it.
-pub const KEY: (i32, i32) = (6372, 318);
-pub const DOOR: i32 = 6430;
-/// Frames that the key takes to fall. Arthur cannot take it before.
-pub const KEY_FALL: u32 = 61;
-pub const BONUS: u32 = 5000;
 
 const fn decor(look: Look, frame: u16) -> Kind {
     Kind::Decor { look, frame }

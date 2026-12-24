@@ -9,16 +9,16 @@ const FRONT_BANK: u16 = 0x2000;
 const BACK_BANK: u16 = 0x1000;
 
 /// A rectangle of tiles stored by columns, one frame after another.
-struct Patch {
+pub struct Patch {
     /// Address of the first tile of the first frame, and bytes from one frame to the next.
-    first: u32,
-    step: u32,
-    rows: i32,
-    bank: u16,
+    pub first: u32,
+    pub step: u32,
+    pub rows: i32,
+    pub bank: u16,
 }
 
 impl Patch {
-    fn tile(&self, rom: &Rom, frame: u32, column: i32, row: i32) -> Tile {
+    pub fn tile(&self, rom: &Rom, frame: u32, column: i32, row: i32) -> Tile {
         let at = self.first + frame * self.step + (column * self.rows + row) as u32 * 4;
         Tile {
             code: rom.u16(at).wrapping_add(self.bank),

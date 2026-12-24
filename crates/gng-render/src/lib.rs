@@ -134,6 +134,13 @@ impl Frame {
             Image::Record(at) => {
                 self.part(rom, x, y, rom.anim_frame(at).part, sprite.flip, palettes)
             }
+            Image::Upside(table, frame) => {
+                for mut part in rom.sprite_frame(table, frame).into_iter().rev() {
+                    part.y = -part.y - i32::from(part.h) * 16;
+                    part.flip_y = !part.flip_y;
+                    self.part(rom, x, y, part, sprite.flip, palettes);
+                }
+            }
             // Earlier parts are in front.
             Image::Table(table, frame) => {
                 for part in rom.sprite_frame(table, frame).into_iter().rev() {

@@ -50,6 +50,8 @@ pub struct Shot {
     /// Frames left before it can hit again.
     spent: u32,
     pub remove: bool,
+    /// Thrown by the double: it does not count for the limit.
+    pub echo: bool,
 }
 
 impl Shot {
@@ -64,7 +66,7 @@ impl Shot {
 
     /// Whether it counts for the limit.
     pub fn counts(&self) -> bool {
-        self.state != State::Flame
+        self.state != State::Flame && !self.echo
     }
 
     pub fn new(weapon: Weapon, throw: Throw) -> Self {
@@ -113,6 +115,7 @@ impl Shot {
             time: 0,
             spent: 0,
             remove: false,
+            echo: false,
         }
     }
 
@@ -127,6 +130,7 @@ impl Shot {
             time: 0,
             spent: 0,
             remove: false,
+            echo: false,
         }
     }
 

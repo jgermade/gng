@@ -1,6 +1,7 @@
 //! The bone tentacles that come out of the ground in the hills. A wave runs along their
 //! segments; only the red joints can be hurt.
 
+use crate::{div_round, sine, UNIT};
 use gng_rom::{sprite::Bounds, Rom};
 
 /// Sprite table and length of each kind of segment.
@@ -49,7 +50,7 @@ const OPENING: u32 = 28;
 /// Frames that the mound of earth stays.
 const MOUND: u32 = 190;
 /// Most it bends to each side, in degrees.
-const BEND: f64 = 80.0;
+const BEND: i32 = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tentacle {
@@ -117,25 +118,25 @@ impl Tentacle {
     pub fn placed(&self, time: u32, (x, y): (i32, i32)) -> impl Iterator<Item = Placed> {
         let segments = self.segments();
         let first = self.length - self.visible(time);
-        // Degrees per frame and between segments.
-        let (speed, lag) = if self.big { (1.0, 13.0) } else { (1.5, 26.0) };
+        // Half degrees per frame and between segments.
+        let (speed, lag) = if self.big { (2, 26) } else { (3, 52) };
         let (mut x, mut y) = (x, y + 5);
         (first..self.length).map(move |index| {
             let (table, size) = segments[index];
-            let phase = f64::from(time) * speed + index as f64 * lag;
+            let phase = time as i32 * speed + index as i32 * lag;
             // There are pictures for every 22.5 degrees.
-            let step = (BEND * phase.to_radians().sin() / 22.5).round();
-            let angle = (step * 22.5).to_radians();
+            let step = div_round(2 * BEND * sine(phase), 45 * UNIT);
+            let angle = step * 45;
             let placed = Placed {
                 index,
                 x,
                 y,
                 table,
-                frame: step.abs() as u16,
-                left: step < 0.0,
+                frame: step.unsigned_abs() as u16,
+                left: step < 0,
             };
-            x += (f64::from(size) * angle.sin()).round() as i32;
-            y += (f64::from(size) * angle.cos()).round() as i32;
+            x += div_round(size * sine(angle), UNIT);
+            y += div_round(size * sine(180 - angle), UNIT);
             placed
         })
     }

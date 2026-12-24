@@ -4,9 +4,9 @@
 //!
 //! The script is a comma separated list of steps:
 //! `<frames>[buttons]` holds buttons (`r l d u f j s`), `@x:y` teleports, `!` saves a PPM
-//! image to `<out-prefix>N.ppm`, `wN` changes the weapon, `?` prints the state and `i` toggles invulnerability.
+//! image to `<out-prefix>N.ppm`, `wN` changes the weapon, `g` gives the gold armor, `?` prints the state and `i` toggles invulnerability.
 
-use gng_core::{Game, Input, Weapon};
+use gng_core::{Armor, Game, Input, Weapon};
 use gng_render::{Frame, HEIGHT, WIDTH};
 use gng_rom::Rom;
 
@@ -29,6 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ppm.extend(frame.pixels.chunks_exact(4).flat_map(|p| &p[..3]));
             std::fs::write(format!("{prefix}{shots}.ppm"), ppm)?;
             shots += 1;
+        } else if step == "g" {
+            game.dress(Armor::Gold);
         } else if step == "i" {
             protected = !protected;
         } else if let Some(n) = step.strip_prefix('w') {

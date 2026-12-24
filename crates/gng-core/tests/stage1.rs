@@ -229,3 +229,93 @@ fn it_only_pours_in_the_hills() {
         assert_eq!(game.pours(), expected, "at {x}");
     }
 }
+
+#[test]
+fn every_weapon_has_magic_with_the_gold_armor() {
+    use gng_core::Weapon;
+    let Some(mut game) = game() else { return };
+    let charge = |game: &mut Game, frames| {
+        for t in 0..frames {
+            game.protect(9);
+            game.step(Input(if t < 5 { 0 } else { Input::FIRE }));
+        }
+    };
+    for weapon in Weapon::ALL {
+        for (armor, held, expected) in [
+            (Armor::Steel, 110, false),
+            (Armor::Gold, 60, false),
+            (Armor::Gold, 110, true),
+        ] {
+            game.teleport(740, 110);
+            game.dress(armor);
+            game.arm(weapon);
+            charge(&mut game, held);
+            let lights = game.hud().magic.map(|m| m.lights());
+            assert_eq!(lights.is_some(), armor == Armor::Gold);
+            assert_eq!(lights == Some(16), expected);
+            let mut cast = false;
+            for _ in 0..80 {
+                game.protect(9);
+                game.step(Input(0));
+                cast |= game
+                    .events()
+                    .iter()
+                    .any(|e| matches!(e, Event::Magic(_) | Event::MirrorLands));
+            }
+            assert_eq!(cast, expected, "{weapon:?} {armor:?} {held}");
+        }
+    }
+}
+
+#[test]
+fn magic_kills_and_arthur_is_safe_while_casting() {
+    use gng_core::Weapon;
+    let Some(mut game) = game() else { return };
+    // Next to the vulture of the first bridge.
+    game.teleport(860, 170);
+    game.dress(Armor::Gold);
+    game.arm(Weapon::Lance);
+    for t in 0..300 {
+        if t < 150 {
+            game.protect(9);
+        }
+        game.step(Input(if (40..150).contains(&t) {
+            Input::FIRE
+        } else {
+            0
+        }));
+        if (151..214).contains(&t) {
+            assert_eq!(game.player().armor, Armor::Gold, "hit at {t}");
+        }
+    }
+    assert!(game.hud().score >= 100);
+}
+
+#[test]
+fn the_double_throws_with_arthur() {
+    use gng_core::Weapon;
+    let Some(mut game) = game() else { return };
+    let mut flying = Vec::new();
+    for armor in [Armor::Steel, Armor::Gold] {
+        game.teleport(740, 110);
+        game.dress(armor);
+        game.arm(Weapon::Dagger);
+        for t in 0..190 {
+            game.protect(9);
+            game.step(Input(if (20..120).contains(&t) {
+                Input::FIRE
+            } else {
+                0
+            }));
+        }
+        let count = |game: &Game| {
+            let dagger =
+                |s: &gng_core::Sprite| matches!(s.image, gng_core::Image::Table(0x7_0DA8, _));
+            game.sprites().iter().filter(|s| dagger(s)).count()
+        };
+        assert_eq!(count(&game), 0);
+        game.step(Input(Input::FIRE));
+        flying.push(count(&game));
+    }
+    assert_eq!(flying, [1, 2]);
+}

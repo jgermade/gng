@@ -5,8 +5,9 @@ use crate::{
     boss::Boss,
     camera::Height,
     input::Input,
+    magic::{Charge, Double, Mirror, Spell},
     physics::{overlap, Block, Terrain},
-    player::{Armor, Player, Weapon},
+    player::{Armor, Player, Throw, Weapon},
     stage1,
     tentacle::Tentacle,
     weapons::Shot,
@@ -42,6 +43,12 @@ pub enum Event {
     Jump,
     Land,
     Throw,
+    /// Energy gathers around Arthur.
+    Charge,
+    /// A part of the magic of a weapon starts.
+    Magic(Weapon),
+    /// The mirror stands on the ground.
+    MirrorLands,
     /// A weapon hit something it cannot damage.
     Clang,
     Kill,
@@ -71,6 +78,8 @@ pub struct Hud {
     pub lives: u32,
     /// `None` while Arthur cannot use it.
     pub weapon: Option<Weapon>,
+    /// The magic of the gold armor, if Arthur has it.
+    pub magic: Option<Charge>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +110,9 @@ pub struct Game {
     size: (i32, i32),
     actors: Vec<(Actor, Option<usize>)>,
     shots: Vec<Shot>,
+    spell: Option<Spell>,
+    mirror: Option<Mirror>,
+    double: Option<Double>,
     blocks: Vec<Block>,
     slots: Vec<Slot>,
     boss: Option<Boss>,
@@ -142,6 +154,9 @@ impl Game {
             size,
             actors: Vec::new(),
             shots: Vec::new(),
+            spell: None,
+            mirror: None,
+            double: None,
             blocks: Vec::new(),
             slots: Vec::new(),
             boss: None,
@@ -194,6 +209,8 @@ impl Game {
             seconds: self.clock.div_ceil(FRAMES_PER_SECOND),
             lives: self.lives.saturating_sub(1),
             weapon: (!self.player.is_duck()).then_some(self.player.weapon),
+            magic: (self.player.armor == Armor::Gold && !self.player.is_duck())
+                .then_some(self.player.charge),
         }
     }
 
@@ -244,6 +261,7 @@ impl Game {
         self.player = Player::new(x, y, Armor::Steel, self.player.weapon);
         self.actors.clear();
         self.shots.clear();
+        self.clear_magic();
         self.blocks.clear();
         let stage = self.level_index == 0;
         self.slots = vec![Slot::Armed; if stage { stage1::PLACEMENTS.len() } else { 0 }];
@@ -333,6 +351,7 @@ impl Game {
         let playing = self.phase == Phase::Play;
         self.update_blocks();
         self.step_player(input, pressed);
+        self.step_magic(input, pressed);
         self.follow_player();
         self.place_actors();
         self.blow();
@@ -341,6 +360,7 @@ impl Game {
         }
         self.step_actors();
         self.step_shots();
+        self.strike_with_magic();
         if playing {
             self.touch_player();
             self.check_end();
@@ -393,6 +413,13 @@ impl Game {
             pressed.0 &= !Input::FIRE;
         }
         if let Some(throw) = self.player.step(&self.rom, &terrain, input, pressed) {
+            // The double throws too. A sword only turns around its owner.
+            let double = self.double.as_ref().and_then(Double::hand);
+            if let Some((x, y)) = double.filter(|_| self.player.weapon != Weapon::Sword) {
+                let mut echo = Shot::new(self.player.weapon, Throw { x, y, ..throw });
+                echo.echo = true;
+                self.shots.push(echo);
+            }
             self.shots.push(Shot::new(self.player.weapon, throw));
             self.events.push(Event::Throw);
         }
@@ -408,6 +435,54 @@ impl Game {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
+    }
+
+    fn clear_magic(&mut self) {
+        self.spell = None;
+        self.mirror = None;
+        self.double = None;
+    }
+
+    fn step_magic(&mut self, input: Input, pressed: Input) {
+        let (held, pressed) = (input.held(Input::FIRE), pressed.held(Input::FIRE));
+        let starts = self.player.conjure(&self.rom, pressed, held);
+        self.player.move_cape();
+        if self.player.charge.gathers() {
+            self.events.push(Event::Charge);
+        }
+        let (at, weapon) = (self.player.body.px(), self.player.weapon);
+        let echo = self.player.echo();
+        if starts {
+            match weapon {
+                Weapon::Dagger => self.double = Some(Double::new(echo)),
+                Weapon::Disc => self.mirror = Some(Mirror::new(at, echo.left)),
+                _ => self.spell = Spell::new(weapon, at),
+            }
+            if weapon == Weapon::Dagger {
+                self.events.push(Event::Magic(weapon));
+            }
+        }
+        if let Some(spell) = &mut self.spell {
+            spell.step(at);
+            if spell.sounds() {
+                self.events.push(Event::Magic(spell.weapon()));
+            }
+        }
+        self.spell.take_if(|s| s.over());
+        if let Some(double) = &mut self.double {
+            double.step(echo, self.player.throws());
+        }
+        self.double.take_if(|d| d.over());
+        if let Some(mirror) = &mut self.mirror {
+            let terrain = Terrain {
+                level: &self.level,
+                blocks: &self.blocks,
+            };
+            if mirror.step(&terrain) {
+                self.events.push(Event::MirrorLands);
+            }
+        }
+        self.mirror.take_if(|m| m.over());
     }
 
     /// Creates the fixed objects and enemies that are about to come into view.
@@ -624,6 +699,79 @@ impl Game {
         self.actors.extend(spawned.into_iter().map(|a| (a, None)));
     }
 
+    /// Spells hit everything they touch, and the mirror stops and hurts who runs into it.
+    fn strike_with_magic(&mut self) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &self.blocks,
+        };
+        let mut world = World {
+            terrain: &terrain,
+            target: self.player.body.px(),
+            camera: self.camera,
+            rng: &mut self.rng,
+            events: &mut self.events,
+            spawned: Vec::new(),
+            armor: self.player.armor,
+            drops: drops(&self.rom, self.player.weapon),
+            chests: &mut self.chests,
+        };
+        let hits = self.spell.as_ref().map(|s| s.hits(&self.rom));
+        for (actor, slot) in &mut self.actors {
+            actor.guard = actor.guard.saturating_sub(1);
+            if actor.remove {
+                continue;
+            }
+            let (mut power, mut immunity) = (0, 0);
+            if let (Some(hits), Some(spell), 0) = (&hits, &self.spell, actor.guard) {
+                if hits.iter().any(|(at, b)| actor.struck(&self.rom, *at, *b)) {
+                    (power, immunity) = (spell.power(), spell.immunity());
+                }
+            }
+            if let Some(mirror) = &mut self.mirror {
+                let runs_into = |b: Bounds| actor.touches(&self.rom, mirror.body.px(), b);
+                if mirror.bounds().is_some_and(runs_into) {
+                    mirror.touched();
+                    if actor.flies() {
+                        actor.remove = true;
+                        continue;
+                    }
+                    (power, immunity) = (power.max(1), 4);
+                }
+            }
+            if power == 0 {
+                continue;
+            }
+            actor.guard = immunity;
+            if actor.damage(&mut world, power) {
+                self.score += actor.score();
+                world.events.push(Event::Kill);
+            }
+            if let (true, Some(slot)) = (actor.remove, *slot) {
+                self.slots[slot] = Slot::Killed;
+            }
+        }
+        if let (Some(boss), Some(spell), Some(hits)) = (&mut self.boss, &mut self.spell, hits) {
+            if spell.spent == 0 {
+                let struck = hits
+                    .iter()
+                    .filter_map(|(at, b)| boss.struck(*at, *b, spell.power()))
+                    .reduce(|a, b| a || b);
+                if let Some(damaged) = struck {
+                    spell.spent = spell.immunity();
+                    world.events.push(if damaged {
+                        Event::BossHit
+                    } else {
+                        Event::Clang
+                    });
+                }
+            }
+        }
+        let spawned = world.spawned;
+        self.actors.retain(|(a, _)| !a.remove);
+        self.actors.extend(spawned.into_iter().map(|a| (a, None)));
+    }
+
     fn touch_player(&mut self) {
         if !self.player.alive() {
             return;
@@ -771,7 +919,13 @@ impl Game {
                 .filter_map(|(a, _)| a.sprite()),
         );
         out.extend(self.shots.iter().filter_map(Shot::sprite));
+        out.extend(self.mirror.as_ref().map(Mirror::sprite));
+        out.extend(self.double.as_ref().and_then(Double::sprite));
+        self.player.extra_sprites(&mut out);
         out.extend(self.player.sprite());
+        if let Some(spell) = &self.spell {
+            spell.sprites(&mut out);
+        }
         out
     }
 
@@ -785,6 +939,12 @@ impl Game {
     #[doc(hidden)]
     pub fn arm(&mut self, weapon: Weapon) {
         self.player.weapon = weapon;
+    }
+
+    /// Changes the armor, for tests and debugging.
+    #[doc(hidden)]
+    pub fn dress(&mut self, armor: Armor) {
+        self.player.wear(&self.rom, armor);
     }
 
     /// Moves Arthur, for tests and debugging.

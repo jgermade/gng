@@ -10,6 +10,7 @@ mod boss;
 mod camera;
 mod game;
 mod input;
+mod magic;
 mod physics;
 mod player;
 mod stage1;
@@ -18,6 +19,7 @@ mod weapons;
 
 pub use game::{Event, Game, Hud, Phase};
 pub use input::Input;
+pub use magic::Charge;
 pub use player::{Armor, Player, Weapon};
 
 /// Visible area in pixels.
@@ -45,6 +47,28 @@ pub enum Image {
     Record(u32),
     /// Composite sprite table and frame number.
     Table(u32, u16),
+    /// The same, upside down.
+    Upside(u32, u16),
+}
+
+/// One, in the results of [`sine`].
+pub(crate) const UNIT: i32 = 0x1000;
+
+/// Sine of an angle in half degrees, close enough for drawing curves.
+pub(crate) fn sine(half_degrees: i32) -> i32 {
+    let angle = half_degrees.rem_euclid(720);
+    let bump = angle % 360 * (360 - angle % 360);
+    let value = 4 * UNIT * bump / (162_000 - bump);
+    if angle < 360 {
+        value
+    } else {
+        -value
+    }
+}
+
+/// Division to the nearest integer.
+pub(crate) fn div_round(a: i32, b: i32) -> i32 {
+    (a + b / 2).div_euclid(b)
 }
 
 /// Small xorshift generator; its state is part of the game state.
@@ -61,5 +85,23 @@ impl Rng {
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
         self.0 % n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sine_is_close_to_the_real_one() {
+        for half in -800..800 {
+            let real = (f64::from(half) / 2.0).to_radians().sin();
+            let error = f64::from(sine(half)) / f64::from(UNIT) - real;
+            assert!(error.abs() < 0.003, "{half}: {error}");
+        }
+        assert_eq!(
+            (div_round(7, 2), div_round(-7, 2), div_round(-5, 4)),
+            (4, -3, -1)
+        );
     }
 }

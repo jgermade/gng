@@ -83,7 +83,10 @@ impl Frame {
                 NUMBER,
             );
         }
-        self.weapon_box(game, hud.weapon);
+        self.weapon_box(game, hud.weapon, hud.magic.and_then(|m| m.full()));
+        if let Some(charge) = hud.magic {
+            self.magic_bar(game, charge.lights());
+        }
         for life in 0..hud.lives.min(5) as i32 {
             for (dx, dy, code) in [
                 (0, 0, 0x2620),
@@ -118,7 +121,56 @@ impl Frame {
         }
     }
 
-    fn weapon_box(&mut self, game: &Game, weapon: Option<Weapon>) {
+    /// Sixteen lights that end at the weapon box, bigger the closer they are to it.
+    fn magic_bar(&mut self, game: &Game, lights: usize) {
+        const FIRST: i32 = 6;
+        const ON: [u16; 16] = [
+            0x84, 0x84, 0x85, 0x85, 0x86, 0x86, 0x87, 0x87, 0x88, 0x88, 0x88, 0x88, 0x89, 0x88,
+            0x88, 0x88,
+        ];
+        const OFF: [u16; 16] = [
+            0x8A, 0x8A, 0x8B, 0x8B, 0x8C, 0x8C, 0x8D, 0x8D, 0x8E, 0x8E, 0x8E, 0x8E, 0x8F, 0x8F,
+            0x8F, 0x8F,
+        ];
+        for i in 0..16 {
+            let code = 0x2500 + if i < lights { ON[i] } else { OFF[i] };
+            self.cell(game, FIRST + i as i32, 27, code, BOX);
+            self.cell(game, FIRST + i as i32, 28, code + 0x10, BOX);
+        }
+    }
+
+    /// The weapon, or its spell if the bar has been full for `full` frames.
+    fn weapon_box(&mut self, game: &Game, weapon: Option<Weapon>, full: Option<u32>) {
+        if let (Some(weapon), Some(time)) = (weapon, full) {
+            // Three pictures, each with its own frame of the box. Codes of the first corner.
+            let (icon, palette) = match weapon {
+                Weapon::Lance => (0x260A, 2),
+                Weapon::Dagger => (0x25CA, BOX),
+                Weapon::Fire => (0x25C4, FACE),
+                Weapon::Sword => (0x25A4, 3),
+                Weapon::Axe => (0x25AA, 2),
+                Weapon::Disc => (0x25EA, FACE),
+            };
+            let turn = (time % 3) as u16;
+            let (left, right, base) = [
+                ([0x25C1, 0x25D1], [0x2592, 0x25A2], 0x25B0),
+                ([0x25C0, 0x25D0], [0x25C2, 0x25D2], 0x25E0),
+                ([0x25F0, 0x2600], [0x25F2, 0x2602], 0x2610),
+            ][turn as usize];
+            for col in 0..4 {
+                self.cell(game, 22 + col, 26, 0x2580 + col as u16, BOX);
+                self.cell(game, 22 + col, 29, base + [0, 1, 1, 2][col as usize], BOX);
+            }
+            for row in 0..2 {
+                self.cell(game, 22, 27 + row, left[row as usize], BOX);
+                self.cell(game, 25, 27 + row, right[row as usize], BOX);
+                for col in 0..2 {
+                    let code = icon + turn * 2 + row as u16 * 16 + col as u16;
+                    self.cell(game, 23 + col, 27 + row, code, palette);
+                }
+            }
+            return;
+        }
         let rows: [[u16; 4]; 4] = [
             [0x2580, 0x2581, 0x2582, 0x2583],
             [0x2590, 0, 0, 0x2592],

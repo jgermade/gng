@@ -4,7 +4,7 @@
 //! The module is single threaded and each function borrows the state only while it runs.
 
 use gng_audio::Player;
-use gng_core::{Event, Game, Input, Phase};
+use gng_core::{Event, Game, Input, Phase, Weapon};
 use gng_render::Frame;
 use gng_rom::Rom;
 use std::cell::RefCell;
@@ -79,6 +79,15 @@ fn sound(event: Event) -> u8 {
         Event::Jump => 0x3D,
         Event::Land => 0x3E,
         Event::Throw => 0x30,
+        Event::Charge => 0x3A,
+        Event::Magic(weapon) => match weapon {
+            Weapon::Lance => 0x3F,
+            Weapon::Dagger => 0x44,
+            Weapon::Sword => 0x42,
+            Weapon::Fire | Weapon::Axe => 0x43,
+            Weapon::Disc => 0x41,
+        },
+        Event::MirrorLands => 0x41,
         Event::Clang => 0x36,
         Event::Kill => 0x4F,
         Event::Hurt => 0x45,

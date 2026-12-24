@@ -2,6 +2,7 @@
 
 use crate::{
     input::Input,
+    magic::{self, Charge, Echo},
     physics::{Body, Terrain},
     px, Image, Sprite,
 };
@@ -28,6 +29,8 @@ const DUCK_WALK: u32 = 0x1_478A;
 const DUCK_JUMP: u32 = 0x1_47CA;
 const DUCK_SPEED: i32 = 460;
 const DUCK_TIME: u32 = 306;
+/// Casting a spell. Only the gold armor can.
+const CAST_RECORDS: u32 = 0x1_48FA;
 const HURT_RECORDS: u32 = 0x1_47FA;
 const DEATH_RECORDS: u32 = 0x1_481A;
 const DEATH_LENGTH: u32 = 8;
@@ -93,6 +96,8 @@ enum State {
     Ladder,
     /// Climbing over the top of a ladder; `up` is the direction of travel.
     LadderTop,
+    /// Casting a spell, for this many frames. Nothing can hurt him.
+    Cast(u32),
     Hurt,
     Dying,
     Dead,
@@ -124,6 +129,27 @@ pub struct Player {
     index: u32,
     timer: u8,
     throwing: bool,
+    pub(crate) charge: Charge,
+    /// The cape: what it is doing and for how long.
+    cape: (Cape, u32),
+}
+
+/// Moves of the cape of the gold armor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cape {
+    Hidden,
+    Hangs,
+    Waves,
+    /// Falls after walking.
+    Settles,
+    Crouches,
+    Throws,
+    Rises,
+    Falls,
+    Leaps,
+    Floats,
+    Dives,
+    Lands,
 }
 
 impl Player {
@@ -142,6 +168,8 @@ impl Player {
             index: 0,
             timer: 0,
             throwing: false,
+            charge: Charge::EMPTY,
+            cape: (Cape::Hangs, 0),
         };
         p.anim = p.record(pose::STAND);
         p
@@ -193,7 +221,7 @@ impl Player {
     }
 
     pub(crate) fn vulnerable(&self) -> bool {
-        self.safe == 0 && self.alive() && self.state != State::Hurt
+        self.safe == 0 && self.alive() && !matches!(self.state, State::Hurt | State::Cast(_))
     }
 
     pub fn is_duck(&self) -> bool {
@@ -202,7 +230,7 @@ impl Player {
 
     /// The magician's spell.
     pub(crate) fn enchant(&mut self, rom: &Rom) {
-        if self.alive() && self.state != State::Hurt {
+        if self.alive() && !matches!(self.state, State::Hurt | State::Cast(_)) {
             self.transform(rom, DUCK_TIME);
         }
     }
@@ -210,6 +238,7 @@ impl Player {
     fn transform(&mut self, rom: &Rom, duck: u32) {
         let foot = self.foot(rom);
         self.duck = duck;
+        self.charge = Charge::EMPTY;
         self.throwing = false;
         if matches!(self.state, State::Ladder | State::LadderTop) {
             self.state = State::Air {
@@ -236,6 +265,7 @@ impl Player {
             return;
         }
         self.armor = Armor::None;
+        self.charge = Charge::EMPTY;
         self.duck = 0;
         self.throwing = false;
         self.state = State::Hurt;
@@ -251,6 +281,7 @@ impl Player {
     pub(crate) fn die(&mut self, rom: &Rom) {
         if self.alive() {
             self.state = State::Dying;
+            self.charge = Charge::EMPTY;
             self.duck = 0;
             self.throwing = false;
             self.body.vx = 0;
@@ -314,6 +345,22 @@ impl Player {
                 self.over_ladder_top(rom, input);
                 None
             }
+            State::Cast(time) => {
+                let mut left = time;
+                let current = magic::pose(self.weapon).iter().find(|(_, frames)| {
+                    let found = left < *frames;
+                    left = left.saturating_sub(*frames);
+                    found
+                });
+                match current {
+                    Some((index, _)) => {
+                        self.index = *index;
+                        self.state = State::Cast(time + 1);
+                    }
+                    None => self.stand(rom),
+                }
+                None
+            }
             State::Hurt => {
                 let bounds = self.frame(rom).body;
                 self.animate(rom, HURT_RECORDS, 1);
@@ -334,6 +381,126 @@ impl Player {
                 None
             }
             State::Dead => None,
+        }
+    }
+
+    /// Fills the bar while the button is held. Returns true when a spell starts.
+    pub(crate) fn conjure(&mut self, rom: &Rom, pressed: bool, held: bool) -> bool {
+        if self.armor != Armor::Gold || self.duck > 0 || !self.alive() {
+            self.charge = Charge::EMPTY;
+            return false;
+        }
+        let casting = matches!(self.state, State::Cast(_));
+        self.charge.step(pressed && !casting, held && !casting);
+        let starts = self.state == State::Ground && self.charge.take();
+        if starts {
+            let foot = self.foot(rom);
+            self.throwing = false;
+            self.body.vx = 0;
+            self.state = State::Cast(0);
+            self.play(rom, CAST_RECORDS, 0);
+            self.body.y += px(foot - self.foot(rom));
+        }
+        starts
+    }
+
+    fn pose(&self) -> Option<u32> {
+        self.anim.checked_sub(self.record(pose::STAND))
+    }
+
+    /// Chooses what the cape does from what Arthur does.
+    pub(crate) fn move_cape(&mut self) {
+        let landing = matches!(
+            self.cape.0,
+            Cape::Rises | Cape::Falls | Cape::Leaps | Cape::Floats | Cape::Dives
+        );
+        let walking = self.cape.0 == Cape::Waves;
+        let next = match (self.state, self.pose()) {
+            (State::Cast(_), _) => Cape::Hangs,
+            (State::Ground | State::Air { .. }, Some(pose)) => match pose {
+                pose::STAND if walking => Cape::Settles,
+                pose::STAND if landing => Cape::Lands,
+                pose::STAND if matches!(self.cape, (Cape::Settles | Cape::Lands, time) if time < 8) => {
+                    self.cape.0
+                }
+                pose::STAND => Cape::Hangs,
+                pose::WALK => Cape::Waves,
+                pose::CROUCH => Cape::Crouches,
+                pose::JUMP_UP if self.body.vy > 0 => Cape::Rises,
+                pose::JUMP_UP => Cape::Falls,
+                pose::JUMP_FORWARD if self.body.vy > 0 => Cape::Leaps,
+                pose::JUMP_FORWARD if self.body.vy > -0xA8 => Cape::Floats,
+                pose::JUMP_FORWARD => Cape::Dives,
+                _ => Cape::Throws,
+            },
+            _ => Cape::Hidden,
+        };
+        let same = next == self.cape.0;
+        self.cape = (next, if same { self.cape.1 + 1 } else { 0 });
+    }
+
+    /// Cape and energy, which are not part of Arthur's pictures.
+    pub(crate) fn extra_sprites(&self, out: &mut Vec<Sprite>) {
+        const CAPE: u32 = 0x1_BEB4;
+        const AURA: u32 = 0xCF94;
+        if self.armor != Armor::Gold || self.duck > 0 || self.sprite().is_none() {
+            return;
+        }
+        let time = self.cape.1;
+        let turn = (time / 3 % 3) as u16;
+        // Distance ahead of Arthur and above him.
+        let look = match self.cape.0 {
+            Cape::Hidden => None,
+            Cape::Hangs => Some((12, -8, -8)),
+            Cape::Waves => Some((turn, 0, -8)),
+            Cape::Settles => Some((3 + turn, -16, -7)),
+            Cape::Crouches => Some((14, 8, -24)),
+            Cape::Throws if time < 5 => Some((20, -8, -8)),
+            Cape::Throws => Some((((time - 5) / 2).min(2) as u16, 14, -13)),
+            Cape::Rises => Some((12, -8, -10)),
+            Cape::Falls => Some((13, -8, -10)),
+            Cape::Leaps => Some((3 + turn, -14, -9)),
+            Cape::Floats => Some((turn, 1, -9)),
+            Cape::Dives => Some((6 + turn, -10, 16)),
+            Cape::Lands => Some((9 + turn, -8, 16)),
+        };
+        let (x, y) = self.body.px();
+        let ahead = if self.facing_left { -1 } else { 1 };
+        let mut add = |table, frame, dx, dy| {
+            out.push(Sprite {
+                x: x + ahead * dx,
+                y: y + dy,
+                flip: !self.facing_left,
+                image: Image::Table(table, frame),
+            });
+        };
+        if let Some((frame, dx, dy)) = look {
+            add(CAPE, frame, dx, dy);
+        }
+        if let Some(frame) = self.charge.aura() {
+            add(AURA, frame, 0, -8);
+        }
+    }
+
+    pub(crate) fn throws(&self) -> bool {
+        self.throwing
+    }
+
+    /// How the double copies him.
+    pub(crate) fn echo(&self) -> Echo {
+        let pose = self
+            .pose()
+            .map_or(0, |p| (p / 0x10) as u16 + self.index as u16);
+        Echo {
+            at: self.body.px(),
+            left: self.facing_left,
+            // The double has three climbing pictures, and Arthur four records.
+            frame: match pose {
+                0..13 => pose,
+                13 => 11,
+                14..24 => pose - 1,
+                _ => 0,
+            },
         }
     }
 

@@ -5,9 +5,9 @@ use crate::{
     game::Event,
     physics::{bounds, overlap, Body, Terrain},
     player::{Armor, Weapon},
-    px,
+    px, sine,
     tentacle::Tentacle,
-    Image, Rng, Sprite,
+    Image, Rng, Sprite, UNIT,
 };
 use gng_rom::{sprite::Bounds, Rom};
 
@@ -129,6 +129,8 @@ pub struct Actor {
     pot: bool,
     /// Last segment of a tentacle that was hit.
     part: usize,
+    /// Frames left before magic can hit it again.
+    pub guard: u32,
     pub remove: bool,
 }
 
@@ -259,6 +261,7 @@ impl Actor {
             health,
             pot: false,
             part: 0,
+            guard: 0,
             remove: false,
         }
     }
@@ -358,6 +361,14 @@ impl Actor {
     /// Whether a ninja has stopped spinning. Only then can it be killed.
     fn open(&self) -> bool {
         self.stage == 1
+    }
+
+    /// Projectiles vanish against the mirror.
+    pub fn flies(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Skull | Kind::Vomit | Kind::Spell | Kind::Fireball { .. }
+        )
     }
 
     /// Whether it hurts Arthur, whose box is `hurt`.
@@ -1005,12 +1016,11 @@ impl Actor {
         if self.kind == Kind::Spell {
             let (x, y) = self.body.px();
             for star in 0..6 {
-                let turn = f64::from(star * 60) + f64::from(self.time) * 12.5;
-                let (sin, cos) = turn.to_radians().sin_cos();
-                let radius = 14.0 + f64::from(self.time) / 8.0;
+                let turn = star * 120 + self.time as i32 * 25;
+                let radius = 14 + self.time as i32 / 8;
                 out.push(Sprite {
-                    x: x + (radius * cos) as i32,
-                    y: y + (radius * sin) as i32,
+                    x: x + radius * sine(turn + 180) / UNIT,
+                    y: y + radius * sine(turn) / UNIT,
                     flip: false,
                     image: Image::Table(table::STAR, (self.time % 7) as u16),
                 });

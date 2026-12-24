@@ -19,8 +19,8 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 3 | Stage 1 with enemies and boss | Done, with the gaps below |
 | 4 | Sound: sequencer and synthesizer | Done |
 | 5 | Stage 1 faithful to the original | Done, waiting for the owner's review |
-| 6 | Gold armor magic (the weapons are done) | Next |
-| 7 | Stages 2 to 5, with their bosses | Pending |
+| 6 | Weapons and gold armor magic | Done, waiting for the owner's review |
+| 7 | Stages 2 to 5, with their bosses | Next |
 | 8 | Title, map screen, continue, second loop and ending | Pending |
 
 ### Gaps of stage 1 (milestone 5)
@@ -31,7 +31,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 
 ## Schedule
 
-Milestones 1 to 5 were done on 2026-12-24. The remaining lengths are placeholders that show
+Milestones 1 to 6 were done on 2026-12-24. The remaining lengths are placeholders that show
 order and relative size, not commitments: nothing has been measured to estimate them.
 
 ```mermaid
@@ -44,8 +44,8 @@ gantt
     Review by the owner            :r1, after m1, 1d
     Faithful stage 1               :done, m5, 2026-12-24, 1d
     section Whole game
-    Gold armor magic               :m6, after r1, 1d
-    Stages 2 to 5                  :m7, after m6, 12d
+    Gold armor magic               :done, m6, 2026-12-24, 1d
+    Stages 2 to 5                  :m7, after r1, 12d
     Screens, second loop, ending   :m8, after m7, 4d
 ```
 

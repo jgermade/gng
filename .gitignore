@@ -1,0 +1,6 @@
+/target
+/dist
+.tmp/
+# Never commit game data: the player supplies the ROM set.
+*.zip
+*.rom

@@ -1,0 +1,178 @@
+//! Sprite frames. Two formats exist: fixed 16-byte records (Arthur) and tables of composite
+//! frames (everything else).
+
+use crate::Rom;
+
+/// One hardware sprite: `w` x `h` tiles placed at (`x`, `y`) from the object, Y down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub x: i32,
+    pub y: i32,
+    pub code: u16,
+    pub palette: u8,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub w: u8,
+    pub h: u8,
+}
+
+impl Part {
+    fn new(x: i32, y: i32, code: u16, attr: u16) -> Self {
+        Self {
+            x,
+            y,
+            code,
+            palette: (attr & 0x1F) as u8,
+            flip_x: attr & 0x20 != 0,
+            flip_y: attr & 0x40 != 0,
+            w: (attr >> 8 & 0xF) as u8 + 1,
+            h: (attr >> 12) as u8 + 1,
+        }
+    }
+}
+
+/// Axis-aligned box relative to its object: center and half extents, Y up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub hw: i32,
+    pub hh: i32,
+}
+
+/// A 16-byte animation record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimFrame {
+    pub duration: u8,
+    /// Box used against the terrain.
+    pub body: Bounds,
+    /// Box used against enemies.
+    pub hurt: Bounds,
+    pub part: Part,
+}
+
+const SHAPES: u32 = 0xEF30;
+
+impl Rom {
+    pub fn anim_frame(&self, at: u32) -> AnimFrame {
+        let bounds = |a: u32| Bounds {
+            y: i32::from(self.i8(a)),
+            x: i32::from(self.i8(a + 1)),
+            hh: i32::from(self.u8(a + 2)),
+            hw: i32::from(self.u8(a + 3)),
+        };
+        let attr = self.u16(at + 12);
+        let (w, h) = ((attr >> 8 & 0xF) as i32 + 1, (attr >> 12) as i32 + 1);
+        AnimFrame {
+            duration: self.u8(at),
+            body: bounds(at + 2),
+            hurt: bounds(at + 6),
+            // These sprites are centered on the object.
+            part: Part::new(-8 * w, -8 * h, self.u16(at + 10), attr),
+        }
+    }
+
+    /// Frame `index` of the composite sprite table at `table`.
+    pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {
+        let signed = |base: u32, at: u32| base.wrapping_add_signed(i32::from(self.i16(at)));
+        let head = signed(table, table + u32::from(index) * 2);
+        let count = self.u16(head);
+        if count & 0x8000 != 0 {
+            return Vec::new();
+        }
+        let shared = self.u16(head + 2);
+        let shape = signed(SHAPES, signed(SHAPES, head + 4));
+        let own_attrs = count & 0x80 != 0;
+        // A shared attribute with size bits describes a single big sprite.
+        let n = if !own_attrs && shared & 0xFF00 != 0 {
+            1
+        } else {
+            u32::from(count >> 8) + 1
+        };
+        (0..n)
+            .map(|i| {
+                let (code, attr) = if own_attrs {
+                    (self.u16(head + 6 + i * 4), self.u16(head + 8 + i * 4))
+                } else {
+                    (self.u16(head + 6 + i * 2), shared)
+                };
+                let (x, y) = (self.i16(shape + i * 4), self.i16(shape + i * 4 + 2));
+                Part::new(x.into(), y.into(), code, attr)
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rom(chunks: &[(usize, &[u16])]) -> Rom {
+        let mut p = vec![0; 0x10_0000];
+        for (at, words) in chunks {
+            for (i, w) in words.iter().enumerate() {
+                p[at + i * 2..at + i * 2 + 2].copy_from_slice(&w.to_be_bytes());
+            }
+        }
+        Rom::from_regions(p, &[])
+    }
+
+    #[test]
+    fn anim_record_is_decoded_and_centered() {
+        let r = rom(&[(
+            0x100,
+            &[0x0300, 0xFE00, 0x1605, 0xF9FE, 0x0F04, 0x0040, 0x2200, 0],
+        )]);
+        let f = r.anim_frame(0x100);
+        assert_eq!(f.duration, 3);
+        assert_eq!(
+            f.body,
+            Bounds {
+                x: 0,
+                y: -2,
+                hw: 5,
+                hh: 22
+            }
+        );
+        assert_eq!(
+            f.hurt,
+            Bounds {
+                x: -2,
+                y: -7,
+                hw: 4,
+                hh: 15
+            }
+        );
+        assert_eq!((f.part.w, f.part.h, f.part.x, f.part.y), (3, 3, -24, -24));
+    }
+
+    #[test]
+    fn composite_frames_support_the_three_layouts() {
+        // SHAPES[0x10] -> +0x40 -> offsets (-16,-8), (0,-8).
+        let shape: (usize, &[u16]) = (0xEF40, &[0x40]);
+        let offsets: (usize, &[u16]) = (0xEF70, &[0xFFF0, 0xFFF8, 0, 0xFFF8]);
+        let r = rom(&[
+            shape,
+            offsets,
+            (0x2000, &[8, 0x20, 0x40, 0x60]),
+            (0x2008, &[0x0100, 0x0003, 0x10, 0x111, 0x222]),
+            (
+                0x2020,
+                &[0x0180, 0x0000, 0x10, 0x111, 0x0021, 0x222, 0x1002],
+            ),
+            (0x2040, &[0x0500, 0x1204, 0x10, 0x333]),
+            (0x2060, &[0x8000]),
+        ]);
+        let shared = r.sprite_frame(0x2000, 0);
+        assert_eq!(shared.len(), 2);
+        assert_eq!(
+            (shared[1].x, shared[1].y, shared[1].code, shared[1].palette),
+            (0, -8, 0x222, 3)
+        );
+        let own = r.sprite_frame(0x2000, 1);
+        assert!(own[0].flip_x && own[0].palette == 1 && own[1].h == 2);
+        let big = r.sprite_frame(0x2000, 2);
+        assert_eq!((big.len(), big[0].w, big[0].h), (1, 3, 2));
+        assert!(r.sprite_frame(0x2000, 3).is_empty());
+    }
+}

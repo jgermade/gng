@@ -1,0 +1,620 @@
+//! Game flow: spawning, collisions between actors, scoring, lives and the camera.
+
+use crate::{
+    actors::{Actor, Item, Kind, Shot, World},
+    boss::Boss,
+    input::Input,
+    physics::{overlap, Block, Terrain},
+    player::{Armor, Player, Weapon},
+    stage1, Rng, Sprite, SCREEN_W,
+};
+use gng_rom::{level::LEVEL_COUNT, Level, Rom};
+
+const FRAMES_PER_SECOND: u32 = 60;
+const LIVES: u32 = 3;
+const READY_TIME: u32 = 120;
+/// Feet below this height are in the water, or at the bottom of a pit.
+const DROWN_Y: i32 = 22;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Title,
+    Ready,
+    Play,
+    Clear,
+    GameOver,
+}
+
+/// Things that happened during a frame, for sound effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Event {
+    Start = 1,
+    Jump,
+    Throw,
+    Clang,
+    Kill,
+    Hurt,
+    Die,
+    Pickup,
+    Fire,
+    BossHit,
+    Clear,
+    GameOver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hud {
+    pub score: u32,
+    pub best: u32,
+    pub seconds: u32,
+    pub lives: u32,
+    pub weapon: Weapon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Armed,
+    /// Its actor was created; it can come back once out of view.
+    Used,
+    Killed,
+}
+
+pub struct Game {
+    rom: Rom,
+    level: Level,
+    level_index: usize,
+    phase: Phase,
+    /// Frames spent in the current phase.
+    time: u32,
+    previous: Input,
+    rng: Rng,
+    player: Player,
+    camera: (i32, i32),
+    size: (i32, i32),
+    actors: Vec<(Actor, Option<usize>)>,
+    shots: Vec<Shot>,
+    blocks: Vec<Block>,
+    slots: Vec<Slot>,
+    boss: Option<Boss>,
+    checkpoint: usize,
+    clock: u32,
+    lives: u32,
+    score: u32,
+    best: u32,
+    spawn_timer: u32,
+    events: Vec<Event>,
+}
+
+impl Game {
+    pub fn new(rom: Rom) -> Self {
+        let level = Level::load(&rom, 0);
+        let size = level.size();
+        let mut game = Self {
+            player: Player::new(
+                stage1::START.0,
+                stage1::START.1,
+                Armor::Steel,
+                Weapon::Lance,
+            ),
+            rom,
+            level,
+            level_index: 0,
+            phase: Phase::Title,
+            time: 0,
+            previous: Input(0xFF),
+            rng: Rng::new(0x6E47),
+            camera: (0, 0),
+            size,
+            actors: Vec::new(),
+            shots: Vec::new(),
+            blocks: Vec::new(),
+            slots: Vec::new(),
+            boss: None,
+            checkpoint: 0,
+            clock: 0,
+            lives: LIVES,
+            score: 0,
+            best: 35_000,
+            spawn_timer: 0,
+            events: Vec::new(),
+        };
+        game.reset_stage();
+        game
+    }
+
+    pub fn rom(&self) -> &Rom {
+        &self.rom
+    }
+    pub fn level(&self) -> &Level {
+        &self.level
+    }
+    pub fn level_index(&self) -> usize {
+        self.level_index
+    }
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    pub fn phase_time(&self) -> u32 {
+        self.time
+    }
+    /// Bottom left corner of the view, in world pixels.
+    pub fn camera(&self) -> (i32, i32) {
+        self.camera
+    }
+    pub fn player(&self) -> &Player {
+        &self.player
+    }
+    /// Events of the last frame.
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    pub fn hud(&self) -> Hud {
+        Hud {
+            score: self.score,
+            best: self.best.max(self.score),
+            seconds: self.clock.div_ceil(FRAMES_PER_SECOND),
+            lives: self.lives.saturating_sub(1),
+            weapon: self.player.weapon,
+        }
+    }
+
+    /// Only the first level has its enemies implemented; the others can be explored.
+    pub fn is_exploration(&self) -> bool {
+        self.level_index != 0
+    }
+
+    /// Selects a level from the title screen.
+    fn select_level(&mut self, index: usize) {
+        self.level_index = index % LEVEL_COUNT;
+        self.level = Level::load(&self.rom, self.level_index);
+        self.size = self.level.size();
+        self.reset_stage();
+    }
+
+    fn enter(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.time = 0;
+    }
+
+    fn start_position(&self) -> (i32, i32) {
+        if self.level_index == 0 {
+            return stage1::CHECKPOINTS[self.checkpoint];
+        }
+        // Lowest ground with room for Arthur, scanning from the left edge.
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &[],
+        };
+        (64..self.size.0)
+            .step_by(16)
+            .find_map(|x| {
+                (32..self.size.1)
+                    .find(|&y| {
+                        terrain.solid(x, y)
+                            && (1..64)
+                                .all(|h| !terrain.solid(x, y + h) && !terrain.solid(x - 12, y + h))
+                    })
+                    .map(|y| (x, y + 40))
+            })
+            .unwrap_or((192, self.size.1))
+    }
+
+    /// Puts everything back in place, keeping score, lives and checkpoint.
+    fn reset_stage(&mut self) {
+        let (x, y) = self.start_position();
+        self.player = Player::new(x, y, Armor::Steel, self.player.weapon);
+        self.actors.clear();
+        self.shots.clear();
+        self.blocks.clear();
+        let stage = self.level_index == 0;
+        self.slots = vec![Slot::Armed; if stage { stage1::PLACEMENTS.len() } else { 0 }];
+        self.boss = stage.then(Boss::new);
+        self.clock = stage1::TIME_LIMIT * FRAMES_PER_SECOND;
+        self.spawn_timer = 60;
+        self.follow_player();
+    }
+
+    fn follow_player(&mut self) {
+        let (x, y) = self.player.body.px();
+        self.camera = (
+            (x - SCREEN_W / 2).clamp(0, self.size.0 - SCREEN_W),
+            (y - 128).clamp(0, (self.size.1 - 256).max(0)),
+        );
+    }
+
+    pub fn step(&mut self, input: Input) {
+        self.events.clear();
+        let pressed = input.pressed(self.previous);
+        self.previous = input;
+        self.time += 1;
+        let start = pressed.held(Input::START | Input::FIRE | Input::JUMP);
+        match self.phase {
+            Phase::Title => {
+                if pressed.dir() != 0 {
+                    let count = LEVEL_COUNT as i32;
+                    let next = (self.level_index as i32 + pressed.dir()).rem_euclid(count);
+                    self.select_level(next as usize);
+                } else if start {
+                    self.score = 0;
+                    self.lives = LIVES;
+                    self.checkpoint = 0;
+                    self.player.weapon = Weapon::Lance;
+                    self.reset_stage();
+                    self.events.push(Event::Start);
+                    self.enter(Phase::Ready);
+                }
+            }
+            Phase::Ready => {
+                // Let Arthur settle on the ground, without input.
+                self.play(Input::default(), Input::default());
+                if self.time >= READY_TIME {
+                    self.enter(Phase::Play);
+                }
+            }
+            Phase::Play => self.play(input, pressed),
+            Phase::Clear | Phase::GameOver => {
+                if self.time > 120 && start || self.time > 900 {
+                    self.best = self.best.max(self.score);
+                    self.checkpoint = 0;
+                    self.select_level(0);
+                    self.enter(Phase::Title);
+                }
+            }
+        }
+    }
+
+    fn play(&mut self, input: Input, pressed: Input) {
+        let playing = self.phase == Phase::Play;
+        self.update_blocks();
+        self.step_player(input, pressed);
+        self.follow_player();
+        if playing {
+            self.spawn();
+        }
+        self.step_actors();
+        self.step_shots();
+        if playing {
+            self.touch_player();
+            self.check_end();
+        }
+    }
+
+    fn update_blocks(&mut self) {
+        self.blocks.clear();
+        for (a, _) in &self.actors {
+            let (x, y) = a.body.px();
+            match a.kind {
+                Kind::Grave => self.blocks.push(Block {
+                    left: x - 28,
+                    right: x + 25,
+                    bottom: y - 19,
+                    top: y + 5,
+                    platform: false,
+                }),
+                Kind::Plank if a.stage < 2 => self.blocks.push(Block {
+                    left: x - 8,
+                    right: x + 8,
+                    bottom: y - 8,
+                    top: y + 2,
+                    platform: true,
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    fn step_player(&mut self, input: Input, pressed: Input) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &self.blocks,
+        };
+        let was_grounded = self.player.grounded();
+        // Ignore the button when too many weapons are in flight.
+        let mut pressed = pressed;
+        if self.shots.len() >= Shot::limit(self.player.weapon) {
+            pressed.0 &= !Input::FIRE;
+        }
+        if let Some(throw) = self.player.step(&self.rom, &terrain, input, pressed) {
+            self.shots.push(Shot::new(self.player.weapon, throw));
+            self.events.push(Event::Throw);
+        }
+        if was_grounded && self.player.body.vy > 0 {
+            self.events.push(Event::Jump);
+        }
+        let limit = self.size.0 - 8;
+        self.player.body.x = self.player.body.x.clamp(crate::px(8), crate::px(limit));
+        if self.player.body.px().1 < DROWN_Y && self.player.alive() {
+            self.player.die(&self.rom);
+            self.events.push(Event::Die);
+        }
+    }
+
+    fn spawn(&mut self) {
+        if self.level_index != 0 {
+            return;
+        }
+        let (cx, cy) = self.camera;
+        for (i, p) in stage1::PLACEMENTS.iter().enumerate() {
+            let near =
+                (cx - 48..cx + SCREEN_W + 48).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
+            match self.slots[i] {
+                Slot::Armed if near => {
+                    self.slots[i] = Slot::Used;
+                    self.actors.push((Actor::new(p.kind, p.x, p.y), Some(i)));
+                }
+                Slot::Used if !near && !self.actors.iter().any(|(_, s)| *s == Some(i)) => {
+                    self.slots[i] = Slot::Armed;
+                }
+                _ => {}
+            }
+        }
+        self.spawn_timer = self.spawn_timer.saturating_sub(1);
+        if self.spawn_timer > 0 || !self.player.alive() {
+            return;
+        }
+        let (x, y) = self.player.body.px();
+        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
+        if stage1::REAPERS.contains(&x) {
+            self.spawn_timer = 50 + self.rng.below(60);
+            if count(|k| *k == Kind::Reaper) < 4 {
+                let distance = 90 + self.rng.below(90) as i32;
+                let rx = if self.rng.below(3) == 0 {
+                    x - distance
+                } else {
+                    x + distance
+                };
+                let terrain = Terrain {
+                    level: &self.level,
+                    blocks: &[],
+                };
+                if let Some(ground) = terrain.surface(rx, y, 80, 60) {
+                    if rx > 16 {
+                        self.actors
+                            .push((Actor::new(Kind::Reaper, rx, ground + 18), None));
+                    }
+                }
+            }
+        } else if stage1::NINJAS.contains(&x) {
+            self.spawn_timer = 90 + self.rng.below(40);
+            if count(|k| matches!(k, Kind::Ninja { .. })) < 3 {
+                let weaving = x > 3200;
+                let height = self.rng.below(3) as i32 * 28;
+                let ny = if weaving {
+                    y + 40 + height
+                } else {
+                    y - 6 + height / 2
+                };
+                self.actors.push((
+                    Actor::new(Kind::Ninja { weaving }, cx + SCREEN_W + 24, ny),
+                    None,
+                ));
+            }
+        }
+    }
+
+    fn step_actors(&mut self) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &self.blocks,
+        };
+        let mut world = World {
+            terrain: &terrain,
+            target: self.player.body.px(),
+            camera: self.camera,
+            rng: &mut self.rng,
+            spawned: Vec::new(),
+        };
+        for (a, _) in &mut self.actors {
+            a.step(&mut world);
+        }
+        if let Some(boss) = &mut self.boss {
+            let before = world.spawned.len();
+            boss.step(world.target, &mut world.spawned);
+            if boss.fighting() && world.spawned.len() > before {
+                self.events.push(Event::Fire);
+            }
+        }
+        let spawned = world.spawned;
+        self.actors.retain(|(a, _)| !a.remove);
+        self.actors.extend(spawned.into_iter().map(|a| (a, None)));
+    }
+
+    fn step_shots(&mut self) {
+        let terrain = Terrain {
+            level: &self.level,
+            blocks: &[],
+        };
+        let mut world = World {
+            terrain: &terrain,
+            target: self.player.body.px(),
+            camera: self.camera,
+            rng: &mut self.rng,
+            spawned: Vec::new(),
+        };
+        for shot in &mut self.shots {
+            shot.step(&terrain, self.camera);
+            if shot.remove {
+                continue;
+            }
+            let (at, bounds) = (shot.body.px(), shot.bounds());
+            let struck = self.boss.as_mut().and_then(|b| b.struck(at, bounds));
+            let hit = self.actors.iter_mut().find(|(a, _)| {
+                !a.remove
+                    && a.target()
+                        .is_some_and(|t| overlap(a.body.px(), t, at, bounds))
+            });
+            if let Some(damaged) = struck {
+                self.events.push(if damaged {
+                    Event::BossHit
+                } else {
+                    Event::Clang
+                });
+            } else if let Some((actor, slot)) = hit {
+                let killed = actor.damage(&mut world);
+                if killed {
+                    self.score += actor.score();
+                }
+                if let (true, Some(slot)) = (actor.remove, *slot) {
+                    self.slots[slot] = Slot::Killed;
+                }
+                self.events.push(if actor.remove {
+                    Event::Kill
+                } else {
+                    Event::Clang
+                });
+            } else {
+                continue;
+            }
+            shot.remove = true;
+            let spark = Kind::Effect {
+                table: crate::actors::table::SPARK,
+                first: 2,
+                last: 4,
+                ticks: 3,
+            };
+            world.spawned.push(Actor::new(spark, at.0, at.1));
+        }
+        let spawned = world.spawned;
+        self.shots.retain(|s| !s.remove);
+        self.actors.retain(|(a, _)| !a.remove);
+        self.actors.extend(spawned.into_iter().map(|a| (a, None)));
+    }
+
+    fn touch_player(&mut self) {
+        if !self.player.alive() {
+            return;
+        }
+        let at = self.player.body.px();
+        let hurt = self.player.frame(&self.rom).hurt;
+        let mut picked = None;
+        for (a, _) in &mut self.actors {
+            if let Kind::Item(item) = a.kind {
+                let reach = crate::physics::bounds(0, 0, 12, 22);
+                if overlap(a.body.px(), reach, at, hurt) && a.time > 20 {
+                    a.remove = true;
+                    picked = Some(item);
+                }
+            }
+        }
+        match picked {
+            Some(Item::Weapon(w)) => self.player.weapon = w,
+            // Armor on top of armor turns golden.
+            Some(Item::Armor) => {
+                let better = if self.player.armor == Armor::None {
+                    Armor::Steel
+                } else {
+                    Armor::Gold
+                };
+                self.player.wear(&self.rom, better);
+            }
+            None => {}
+        }
+        if picked.is_some() {
+            self.score += 200;
+            self.events.push(Event::Pickup);
+        }
+        if !self.player.vulnerable() {
+            return;
+        }
+        let touched = self
+            .actors
+            .iter()
+            .any(|(a, _)| a.harm().is_some_and(|h| overlap(a.body.px(), h, at, hurt)))
+            || self.boss.as_ref().is_some_and(|b| b.harms(at, hurt));
+        if touched {
+            let armored = self.player.armor != Armor::None;
+            self.player.hit(&self.rom);
+            if armored {
+                for (i, vx) in [-0x100, 0x100, -0xC0, 0xC0, -0x60, 0x60]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut piece =
+                        Actor::new(Kind::ArmorPiece, at.0, at.1 - 10 + i as i32 / 2 * 10);
+                    piece.frame = i as u16;
+                    (piece.body.vx, piece.body.vy) = (vx, 0x2CD);
+                    self.actors.push((piece, None));
+                }
+            }
+            self.events
+                .push(if armored { Event::Hurt } else { Event::Die });
+        }
+    }
+
+    fn check_end(&mut self) {
+        if self.player.gone() {
+            self.lives = self.lives.saturating_sub(1);
+            if self.lives == 0 {
+                self.events.push(Event::GameOver);
+                self.enter(Phase::GameOver);
+            } else {
+                let x = self.player.body.px().0;
+                self.checkpoint = stage1::CHECKPOINTS
+                    .iter()
+                    .rposition(|c| c.0 <= x.max(stage1::START.0))
+                    .unwrap_or(0);
+                self.reset_stage();
+                self.enter(Phase::Ready);
+            }
+            return;
+        }
+        if self.is_exploration() || !self.player.alive() {
+            return;
+        }
+        self.clock = self.clock.saturating_sub(1);
+        if self.clock == 0 {
+            self.player.die(&self.rom);
+            self.events.push(Event::Die);
+        }
+        if self.boss.as_ref().is_some_and(Boss::defeated) {
+            self.score += 10_000 + self.hud().seconds * 100;
+            self.events.push(Event::Clear);
+            self.enter(Phase::Clear);
+        }
+    }
+
+    /// Everything to draw in front of the level, back to front.
+    pub fn sprites(&self) -> Vec<Sprite> {
+        let mut out = Vec::new();
+        if self.phase == Phase::Title {
+            return out;
+        }
+        if let Some(boss) = &self.boss {
+            if (boss.position().0 - self.camera.0) < SCREEN_W + 160 {
+                boss.sprites(&mut out);
+            }
+        }
+        let scenery = |k: Kind| {
+            matches!(
+                k,
+                Kind::Grave | Kind::Plank | Kind::Blade { .. } | Kind::Chest
+            )
+        };
+        out.extend(
+            self.actors
+                .iter()
+                .filter(|(a, _)| scenery(a.kind))
+                .filter_map(|(a, _)| a.sprite()),
+        );
+        out.extend(
+            self.actors
+                .iter()
+                .filter(|(a, _)| !scenery(a.kind))
+                .filter_map(|(a, _)| a.sprite()),
+        );
+        out.extend(self.shots.iter().map(Shot::sprite));
+        out.extend(self.player.sprite());
+        out
+    }
+
+    /// Moves Arthur, for tests and debugging.
+    #[doc(hidden)]
+    pub fn teleport(&mut self, x: i32, y: i32) {
+        self.player = Player::new(x, y, self.player.armor, self.player.weapon);
+        self.actors.clear();
+        self.slots.fill(Slot::Armed);
+        self.follow_player();
+    }
+}

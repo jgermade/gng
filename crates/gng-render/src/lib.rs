@@ -1,0 +1,203 @@
+//! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels.
+
+mod hud;
+
+use gng_core::{Game, Image, Phase, Sprite};
+use gng_rom::{level::Tile, Level, Palette, Part, Rom, TRANSPARENT};
+
+pub const WIDTH: usize = gng_core::SCREEN_W as usize;
+pub const HEIGHT: usize = gng_core::SCREEN_H as usize;
+
+/// The view is 256 pixels tall in world units; the screen shows its middle 224.
+const HIDDEN_LINES: i32 = 16;
+
+pub struct Frame {
+    /// RGBA, row by row from the top.
+    pub pixels: Vec<u8>,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            pixels: vec![0xFF; WIDTH * HEIGHT * 4],
+        }
+    }
+}
+
+impl Frame {
+    fn clear(&mut self) {
+        for p in self.pixels.chunks_exact_mut(4) {
+            p.copy_from_slice(&[0, 0, 0, 0xFF]);
+        }
+    }
+
+    /// Draws one row of palette indices, optionally mirrored.
+    fn row(&mut self, x: i32, y: i32, pixels: &[u8], flip: bool, palette: &Palette) {
+        if !(0..HEIGHT as i32).contains(&y) {
+            return;
+        }
+        for i in 0..pixels.len() {
+            let color = pixels[if flip { pixels.len() - 1 - i } else { i }];
+            let px = x + i as i32;
+            if color != TRANSPARENT && (0..WIDTH as i32).contains(&px) {
+                let at = (y as usize * WIDTH + px as usize) * 4;
+                self.pixels[at..at + 3].copy_from_slice(&palette[usize::from(color)]);
+            }
+        }
+    }
+
+    /// Draws a tile of `size` pixels whose rows come from `source`.
+    fn tile<'a>(
+        &mut self,
+        x: i32,
+        y: i32,
+        size: i32,
+        tile: Tile,
+        palettes: &[Palette; 32],
+        source: impl Fn(usize) -> &'a [u8],
+    ) {
+        for line in 0..size {
+            let row = if tile.flip_y() { size - 1 - line } else { line } as usize;
+            self.row(
+                x,
+                y + line,
+                source(row),
+                tile.flip_x(),
+                &palettes[tile.palette()],
+            );
+        }
+    }
+
+    fn layer<'a>(
+        &mut self,
+        camera: (i32, i32),
+        size: i32,
+        palettes: &[Palette; 32],
+        tile_at: impl Fn(i32, i32) -> Tile,
+        source: impl Fn(u16, usize) -> &'a [u8],
+    ) {
+        let (cx, cy) = camera;
+        for ty in cy.div_euclid(size)..=(cy + 256).div_euclid(size) {
+            for tx in cx.div_euclid(size)..=(cx + WIDTH as i32).div_euclid(size) {
+                let tile = tile_at(tx * size, ty * size);
+                if tile != Tile::EMPTY {
+                    let top = screen_y((ty + 1) * size, cy);
+                    self.tile(tx * size - cx, top, size, tile, palettes, |row| {
+                        source(tile.code, row)
+                    });
+                }
+            }
+        }
+    }
+
+    fn part(
+        &mut self,
+        rom: &Rom,
+        x: i32,
+        y: i32,
+        part: Part,
+        mirror: bool,
+        palettes: &[Palette; 32],
+    ) {
+        let (w, h) = (i32::from(part.w), i32::from(part.h));
+        let left = if mirror {
+            x - part.x - w * 16
+        } else {
+            x + part.x
+        };
+        let flip = part.flip_x != mirror;
+        for ty in 0..h {
+            for tx in 0..w {
+                // Big sprites wrap inside a 16-tile row of the sheet.
+                let code = part.code & 0xFFF0 | (part.code + tx as u16) & 0xF;
+                let code = Rom::sprite_tile(code.wrapping_add(ty as u16 * 16));
+                let col = if flip { w - 1 - tx } else { tx };
+                let row = if part.flip_y { h - 1 - ty } else { ty };
+                for line in 0..16 {
+                    let src = if part.flip_y { 15 - line } else { line } as usize;
+                    self.row(
+                        left + col * 16,
+                        y + part.y + row * 16 + line,
+                        rom.tile16_row(code, src),
+                        flip,
+                        &palettes[usize::from(part.palette)],
+                    );
+                }
+            }
+        }
+    }
+
+    fn sprite(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), sprite: Sprite) {
+        let (x, y) = (sprite.x - camera.0, screen_y(sprite.y, camera.1));
+        let palettes = &level.sprite_palettes;
+        match sprite.image {
+            Image::Record(at) => {
+                self.part(rom, x, y, rom.anim_frame(at).part, sprite.flip, palettes)
+            }
+            // Earlier parts are in front.
+            Image::Table(table, frame) => {
+                for part in rom.sprite_frame(table, frame).into_iter().rev() {
+                    self.part(rom, x, y, part, sprite.flip, palettes);
+                }
+            }
+        }
+    }
+
+    pub fn draw(&mut self, game: &Game) {
+        let (rom, level, camera) = (game.rom(), game.level(), game.camera());
+        self.clear();
+        // The backdrop scrolls at half speed.
+        let back = (camera.0 / 2, camera.1 / 2);
+        self.layer(
+            back,
+            32,
+            &level.back_palettes,
+            |x, y| level.back_tile(x, y),
+            |c, r| rom.tile32_row(c, r),
+        );
+        self.layer(
+            camera,
+            16,
+            &level.front_palettes,
+            |x, y| level.front_tile(x, y),
+            |c, r| rom.tile16_row(c, r),
+        );
+        for sprite in game.sprites() {
+            self.sprite(rom, level, camera, sprite);
+        }
+        if game.phase() == Phase::Title {
+            self.title(game);
+        } else {
+            self.hud(game);
+        }
+    }
+}
+
+/// Screen line of a world height.
+fn screen_y(y: i32, camera_y: i32) -> i32 {
+    256 - HIDDEN_LINES - (y - camera_y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_clipped_and_skip_transparent_pixels() {
+        let mut f = Frame::default();
+        f.clear();
+        let mut palette = [[0; 3]; 16];
+        palette[1] = [9, 8, 7];
+        f.row(-1, 0, &[1, 1, TRANSPARENT, 1], false, &palette);
+        assert_eq!(f.pixels[..12], [9, 8, 7, 255, 0, 0, 0, 255, 9, 8, 7, 255]);
+        f.row(0, -1, &[1], false, &palette);
+        f.row(WIDTH as i32 - 1, HEIGHT as i32 - 1, &[1, 1], true, &palette);
+        assert_eq!(f.pixels[f.pixels.len() - 4..], [9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn the_world_origin_is_below_the_visible_area() {
+        assert_eq!(screen_y(0, 0), HEIGHT as i32 + 16);
+        assert_eq!(screen_y(16, 0), HEIGHT as i32);
+    }
+}

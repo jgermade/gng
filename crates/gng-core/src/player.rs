@@ -1,0 +1,521 @@
+//! Arthur. Speeds, timings and animation tables come from the original game.
+
+use crate::{
+    input::Input,
+    physics::{Body, Terrain},
+    px, Image, Sprite,
+};
+use gng_rom::{level::LadderHalf, AnimFrame, Rom};
+
+const WALK_SPEED: i32 = 0x1B3;
+const CLIMB_SPEED: i32 = 0x166;
+const JUMP_SPEED: i32 = 0x420;
+const JUMP_DRIFT: i32 = 0x1E6;
+const JUMP_GRAVITY: i32 = -0x38;
+const FALL_GRAVITY: i32 = -0x85;
+const HURT_SPEED: (i32, i32) = (0x200, 0x440);
+/// Frames of invulnerability after being hit.
+pub const SAFE_TIME: u32 = 120;
+/// From this timer value on, a throw can be interrupted.
+const THROW_RECOVERY: u8 = 10;
+
+/// Animation records are grouped by armor, 0x180 bytes per group.
+const RECORDS: u32 = 0x1_42FA;
+const GROUP: u32 = 0x180;
+const HURT_RECORDS: u32 = 0x1_47FA;
+const DEATH_RECORDS: u32 = 0x1_481A;
+const DEATH_LENGTH: u32 = 8;
+
+/// Record offsets inside an armor group.
+mod pose {
+    pub const STAND: u32 = 0x00;
+    pub const WALK: u32 = 0x10;
+    pub const CROUCH: u32 = 0x70;
+    pub const JUMP_FORWARD: u32 = 0x80;
+    pub const JUMP_UP: u32 = 0x90;
+    pub const CLIMB: u32 = 0xA0;
+    pub const LADDER_TOP: u32 = 0xE0;
+    pub const THROW_UP: u32 = 0x100;
+    pub const THROW: u32 = 0x120;
+    pub const THROW_DOWN: u32 = 0x140;
+    pub const THROW_LOW: u32 = 0x160;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Armor {
+    None,
+    Steel,
+    Gold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weapon {
+    Lance,
+    Dagger,
+    Axe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim {
+    Forward,
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Ground,
+    Air {
+        gravity: i32,
+    },
+    Ladder,
+    /// Climbing over the top of a ladder; `up` is the direction of travel.
+    LadderTop,
+    Hurt,
+    Dying,
+    Dead,
+}
+
+/// A weapon leaving Arthur's hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Throw {
+    pub x: i32,
+    pub y: i32,
+    pub left: bool,
+    pub aim: Aim,
+}
+
+#[derive(Debug, Clone)]
+pub struct Player {
+    pub body: Body,
+    pub armor: Armor,
+    pub weapon: Weapon,
+    pub(crate) facing_left: bool,
+    /// Remaining frames of invulnerability.
+    pub(crate) safe: u32,
+    state: State,
+    /// Address of the first record of the current animation, and position in it.
+    anim: u32,
+    index: u32,
+    timer: u8,
+    throwing: bool,
+}
+
+impl Player {
+    pub(crate) fn new(x: i32, y: i32, armor: Armor, weapon: Weapon) -> Self {
+        let mut p = Self {
+            body: Body::at(x, y),
+            armor,
+            weapon,
+            facing_left: false,
+            safe: SAFE_TIME,
+            state: State::Air {
+                gravity: FALL_GRAVITY,
+            },
+            anim: 0,
+            index: 0,
+            timer: 0,
+            throwing: false,
+        };
+        p.anim = p.record(pose::STAND);
+        p
+    }
+
+    fn record(&self, pose: u32) -> u32 {
+        RECORDS + self.armor as u32 * GROUP + pose
+    }
+
+    fn current(&self) -> u32 {
+        self.anim + self.index * 0x10
+    }
+
+    pub(crate) fn frame(&self, rom: &Rom) -> AnimFrame {
+        rom.anim_frame(self.current())
+    }
+
+    fn play(&mut self, rom: &Rom, anim: u32, index: u32) {
+        self.anim = anim;
+        self.index = index;
+        self.timer = rom.anim_frame(self.current()).duration;
+    }
+
+    /// Advances a looping animation of `length` records, starting it if needed.
+    fn animate(&mut self, rom: &Rom, anim: u32, length: u32) {
+        if self.anim != anim {
+            self.play(rom, anim, 0);
+        } else if self.timer > 0 {
+            self.timer -= 1;
+        } else {
+            self.play(rom, anim, (self.index + 1) % length);
+        }
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        !matches!(self.state, State::Dying | State::Dead)
+    }
+
+    /// True once the death animation is over.
+    pub(crate) fn gone(&self) -> bool {
+        self.state == State::Dead
+    }
+
+    pub(crate) fn vulnerable(&self) -> bool {
+        self.safe == 0 && self.alive() && self.state != State::Hurt
+    }
+
+    pub(crate) fn grounded(&self) -> bool {
+        self.state == State::Ground
+    }
+
+    /// Takes a hit: lose the armor, or die without it.
+    pub(crate) fn hit(&mut self, rom: &Rom) {
+        if self.armor == Armor::None {
+            self.die(rom);
+            return;
+        }
+        self.armor = Armor::None;
+        self.throwing = false;
+        self.state = State::Hurt;
+        self.body.vx = if self.facing_left {
+            HURT_SPEED.0
+        } else {
+            -HURT_SPEED.0
+        };
+        self.body.vy = HURT_SPEED.1;
+        self.play(rom, HURT_RECORDS, 0);
+    }
+
+    pub(crate) fn die(&mut self, rom: &Rom) {
+        if self.alive() {
+            self.state = State::Dying;
+            self.throwing = false;
+            self.body.vx = 0;
+            self.body.vy = 0;
+            self.play(rom, DEATH_RECORDS, 0);
+        }
+    }
+
+    pub(crate) fn wear(&mut self, rom: &Rom, armor: Armor) {
+        // Keep the pose: records have the same layout in every armor group.
+        let grouped = (RECORDS..RECORDS + 3 * GROUP).contains(&self.anim);
+        let pose = (self.anim - RECORDS) % GROUP;
+        self.armor = armor;
+        if grouped {
+            self.play(rom, self.record(pose), self.index);
+        }
+    }
+
+    /// Side of the ladder at height `y` and distance to its center line, if within reach.
+    fn ladder(&self, terrain: &Terrain, y: i32) -> Option<i32> {
+        let x = self.body.x >> 8;
+        // World heights are one above the pixel row they rest on (see `Terrain::solid`).
+        let delta = match terrain.level.front_tile(x, y - 1).ladder()? {
+            LadderHalf::Left => 15 - x.rem_euclid(16),
+            LadderHalf::Right => -x.rem_euclid(16),
+        };
+        (delta.abs() <= 8).then_some(delta)
+    }
+
+    fn foot(&self, rom: &Rom) -> i32 {
+        let b = self.frame(rom).body;
+        (self.body.y >> 8) + b.y - b.hh
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        rom: &Rom,
+        terrain: &Terrain,
+        input: Input,
+        pressed: Input,
+    ) -> Option<Throw> {
+        self.safe = self.safe.saturating_sub(1);
+        match self.state {
+            State::Ground => self.on_ground(rom, terrain, input, pressed),
+            State::Air { gravity } => self.in_air(rom, terrain, input, pressed, gravity),
+            State::Ladder => {
+                self.on_ladder(rom, terrain, input);
+                None
+            }
+            State::LadderTop => {
+                self.over_ladder_top(rom, input);
+                None
+            }
+            State::Hurt => {
+                let bounds = self.frame(rom).body;
+                self.animate(rom, HURT_RECORDS, 1);
+                if terrain.fly(&mut self.body, bounds, JUMP_GRAVITY) {
+                    self.safe = SAFE_TIME;
+                    self.stand(rom);
+                }
+                None
+            }
+            State::Dying => {
+                if self.timer > 0 {
+                    self.timer -= 1;
+                } else if self.index + 1 < DEATH_LENGTH {
+                    self.play(rom, DEATH_RECORDS, self.index + 1);
+                } else {
+                    self.state = State::Dead;
+                }
+                None
+            }
+            State::Dead => None,
+        }
+    }
+
+    fn stand(&mut self, rom: &Rom) {
+        // Records differ in how far the feet are from the center; keep the feet in place.
+        let foot = self.foot(rom);
+        self.state = State::Ground;
+        self.throwing = false;
+        self.body.vx = 0;
+        self.body.vy = 0;
+        self.play(rom, self.record(pose::STAND), 0);
+        self.body.y += px(foot - self.foot(rom));
+    }
+
+    fn throw(&mut self, rom: &Rom, pose: u32, aim: Aim) -> Throw {
+        self.throwing = true;
+        self.play(rom, self.record(pose), 0);
+        let (x, y) = self.body.px();
+        let side = if self.facing_left { -1 } else { 1 };
+        let (dx, dy) = match (aim, pose) {
+            (Aim::Up, _) => (0, 22),
+            (Aim::Down, _) => (0, -22),
+            (_, pose::THROW_LOW) => (14, -8),
+            _ => (14, 6),
+        };
+        Throw {
+            x: x + side * dx,
+            y: y + dy,
+            left: self.facing_left,
+            aim,
+        }
+    }
+
+    /// Runs the throwing animation. Returns true while it must not be interrupted.
+    fn keep_throwing(&mut self) -> bool {
+        if self.timer > 0 {
+            self.timer -= 1;
+        } else {
+            self.index += 1;
+        }
+        self.throwing = self.index < 2;
+        self.throwing
+    }
+
+    fn on_ground(
+        &mut self,
+        rom: &Rom,
+        terrain: &Terrain,
+        input: Input,
+        pressed: Input,
+    ) -> Option<Throw> {
+        let mut thrown = None;
+        if self.throwing {
+            let index = self.index;
+            if self.keep_throwing() {
+                if self.index != index {
+                    self.play(rom, self.anim, self.index);
+                }
+                let recovering = self.index > 0 && self.timer <= THROW_RECOVERY;
+                self.throwing = !(recovering && input.0 != 0);
+            }
+        }
+        let dir = input.dir();
+        self.body.vx = 0;
+        if !self.throwing {
+            if pressed.held(Input::JUMP) && !input.held(Input::DOWN) {
+                self.jump(rom, dir);
+                return None;
+            }
+            if self.grab_ladder(rom, terrain, input) {
+                return None;
+            }
+            if dir != 0 {
+                self.facing_left = dir < 0;
+            }
+            let crouched = input.held(Input::DOWN);
+            if pressed.held(Input::FIRE) {
+                thrown = Some(match (crouched, input.held(Input::UP)) {
+                    (true, _) => self.throw(rom, pose::THROW_LOW, Aim::Forward),
+                    (_, true) => self.throw(rom, pose::THROW_UP, Aim::Up),
+                    _ => self.throw(rom, pose::THROW, Aim::Forward),
+                });
+            } else if crouched {
+                self.animate(rom, self.record(pose::CROUCH), 1);
+            } else if dir != 0 {
+                self.body.vx = dir * WALK_SPEED;
+                self.animate(rom, self.record(pose::WALK), 6);
+            } else {
+                self.animate(rom, self.record(pose::STAND), 1);
+            }
+        }
+        let bounds = self.frame(rom).body;
+        if !terrain.walk(&mut self.body, bounds) {
+            self.state = State::Air {
+                gravity: FALL_GRAVITY,
+            };
+            self.throwing = false;
+            self.body.vx = 0;
+            self.play(rom, self.record(pose::STAND), 0);
+        }
+        thrown
+    }
+
+    fn jump(&mut self, rom: &Rom, dir: i32) {
+        self.state = State::Air {
+            gravity: JUMP_GRAVITY,
+        };
+        self.body.vx = dir * JUMP_DRIFT;
+        self.body.vy = JUMP_SPEED;
+        if dir != 0 {
+            self.facing_left = dir < 0;
+        }
+        let pose = if dir == 0 {
+            pose::JUMP_UP
+        } else {
+            pose::JUMP_FORWARD
+        };
+        self.play(rom, self.record(pose), 0);
+    }
+
+    fn in_air(
+        &mut self,
+        rom: &Rom,
+        terrain: &Terrain,
+        input: Input,
+        pressed: Input,
+        gravity: i32,
+    ) -> Option<Throw> {
+        let mut thrown = None;
+        if input.dir() != 0 {
+            self.facing_left = input.dir() < 0;
+        }
+        if self.throwing {
+            let index = self.index;
+            if self.keep_throwing() {
+                if self.index != index {
+                    self.play(rom, self.anim, self.index);
+                }
+            } else {
+                let pose = if self.body.vx == 0 {
+                    pose::JUMP_UP
+                } else {
+                    pose::JUMP_FORWARD
+                };
+                self.play(rom, self.record(pose), 0);
+            }
+        } else if pressed.held(Input::FIRE) {
+            thrown = Some(if input.held(Input::UP) {
+                self.throw(rom, pose::THROW_UP, Aim::Up)
+            } else if input.held(Input::DOWN) {
+                self.throw(rom, pose::THROW_DOWN, Aim::Down)
+            } else {
+                self.throw(rom, pose::THROW, Aim::Forward)
+            });
+        }
+        // Collide with the standing box, so that a pose change cannot push Arthur into a wall.
+        let bounds = rom.anim_frame(self.record(pose::STAND)).body;
+        if terrain.fly(&mut self.body, bounds, gravity) {
+            let foot = (self.body.y >> 8) + bounds.y - bounds.hh;
+            self.stand(rom);
+            self.body.y += px(foot - self.foot(rom));
+        }
+        thrown
+    }
+
+    fn grab_ladder(&mut self, rom: &Rom, terrain: &Terrain, input: Input) -> bool {
+        let y = self.body.y >> 8;
+        if input.held(Input::UP) {
+            if let Some(delta) = self.ladder(terrain, y + 4) {
+                self.body.x += px(delta);
+                self.state = State::Ladder;
+                self.play(rom, self.record(pose::CLIMB), 0);
+                return true;
+            }
+        } else if input.held(Input::DOWN) {
+            let hh = self.frame(rom).body.hh;
+            if let Some(delta) = self.ladder(terrain, y - hh - 8) {
+                self.body.x += px(delta);
+                self.body.y -= px(0x13);
+                self.state = State::LadderTop;
+                self.play(rom, self.record(pose::LADDER_TOP), 0);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn on_ladder(&mut self, rom: &Rom, terrain: &Terrain, input: Input) {
+        let y = self.body.y >> 8;
+        self.body.vx = 0;
+        if input.held(Input::UP) {
+            if self
+                .ladder(terrain, y + self.frame(rom).body.hh - 10)
+                .is_none()
+            {
+                self.state = State::LadderTop;
+                self.play(rom, self.record(pose::LADDER_TOP), 1);
+                self.body.y += px(4);
+                return;
+            }
+            self.body.y += CLIMB_SPEED;
+            self.animate(rom, self.record(pose::CLIMB), 4);
+        } else if input.held(Input::DOWN) {
+            self.body.y -= CLIMB_SPEED;
+            self.animate(rom, self.record(pose::CLIMB), 4);
+            let bounds = self.frame(rom).body;
+            let foot = self.foot(rom);
+            let x = self.body.x >> 8;
+            let landed = [-bounds.hw, bounds.hw]
+                .iter()
+                .find_map(|dx| terrain.surface(x + dx, foot, 6, 0));
+            if self.ladder(terrain, y + 4).is_none()
+                || (landed.is_some() && self.ladder(terrain, foot - 4).is_none())
+            {
+                if let Some(ground) = landed {
+                    self.body.y += px(ground - foot);
+                }
+                self.stand(rom);
+            }
+        }
+    }
+
+    fn over_ladder_top(&mut self, rom: &Rom, input: Input) {
+        if self.timer > 0 {
+            self.timer -= 1;
+            return;
+        }
+        if input.held(Input::UP) {
+            if self.index == 0 {
+                self.body.y += px(0x13);
+                self.stand(rom);
+            } else {
+                self.play(rom, self.anim, 0);
+            }
+        } else if input.held(Input::DOWN) {
+            if self.index == 0 {
+                self.play(rom, self.anim, 1);
+            } else {
+                self.body.y -= px(0xE);
+                self.state = State::Ladder;
+                self.play(rom, self.record(pose::CLIMB), 0);
+            }
+        }
+    }
+
+    pub(crate) fn sprite(&self) -> Option<Sprite> {
+        // Blink while invulnerable.
+        if self.state == State::Dead || (self.alive() && self.safe / 2 % 2 == 1) {
+            return None;
+        }
+        let (x, y) = self.body.px();
+        Some(Sprite {
+            x,
+            y,
+            flip: self.facing_left,
+            image: Image::Record(self.current()),
+        })
+    }
+}

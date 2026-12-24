@@ -8,6 +8,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+gng-audio.workspace = true
 gng-rom.workspace = true
 gng-core.workspace = true
 gng-render.workspace = true

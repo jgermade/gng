@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gng-rom", "crates/gng-core", "crates/gng-render", "crates/gng-web"]
+members = ["crates/gng-audio", "crates/gng-rom", "crates/gng-core", "crates/gng-render", "crates/gng-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,7 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
+gng-audio = { path = "crates/gng-audio" }
 gng-rom = { path = "crates/gng-rom" }
 gng-core = { path = "crates/gng-core" }
 gng-render = { path = "crates/gng-render" }

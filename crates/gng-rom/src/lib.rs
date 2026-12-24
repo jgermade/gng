@@ -48,6 +48,7 @@ struct File {
 enum Region {
     Program,
     Gfx,
+    Sound,
 }
 
 const fn file(
@@ -70,9 +71,10 @@ const fn file(
 
 const PROGRAM_SIZE: usize = 0x10_0000;
 const GFX_SIZE: usize = 0x30_0000;
+const SOUND_SIZE: usize = 0x1_0000;
 
 #[rustfmt::skip]
-const FILES: [File; 25] = [
+const FILES: [File; 26] = [
     file("dme_29.10h", 0x166a_58a2, Region::Program, 0x0_0000, 1, 2),
     file("dme_30.10j", 0x7ac8_407a, Region::Program, 0x0_0001, 1, 2),
     file("dme_27.9h",  0xf734_b2be, Region::Program, 0x4_0000, 1, 2),
@@ -98,6 +100,7 @@ const FILES: [File; 25] = [
     file("21.7d",      0x17e1_1df0, Region::Gfx, 0x28_0005, 1, 8),
     file("16.4h",      0xf187_ba1c, Region::Gfx, 0x28_0006, 1, 8),
     file("25.7h",      0x29f7_9c78, Region::Gfx, 0x28_0007, 1, 8),
+    file("26.10a",     0x3692_f6e5, Region::Sound, 0, 1, 1),
 ];
 
 /// The decoded ROM set.
@@ -107,32 +110,42 @@ pub struct Rom {
     pixels: Vec<u8>,
 }
 
+/// Reads, checks and joins the files of one region.
+fn region(entries: &[zip::Entry], region: Region, size: usize) -> Result<Vec<u8>, RomError> {
+    let mut out = vec![0; size];
+    for f in FILES.iter().filter(|f| f.region == region) {
+        let entry = entries
+            .iter()
+            .find(|e| e.name == f.name)
+            .ok_or(RomError::Missing(f.name))?;
+        if zip::crc32(&entry.data) != f.crc {
+            return Err(RomError::BadChecksum(f.name));
+        }
+        for (i, chunk) in entry.data.chunks(f.width).enumerate() {
+            let at = f.offset + i * f.stride;
+            out[at..at + chunk.len()].copy_from_slice(chunk);
+        }
+    }
+    Ok(out)
+}
+
+/// Reads only the sound data (music, effects and instruments) of a ROM set.
+pub fn sound_from_zip(bytes: &[u8]) -> Result<Vec<u8>, RomError> {
+    let wanted = |n: &str| {
+        FILES
+            .iter()
+            .any(|f| f.name == n && f.region == Region::Sound)
+    };
+    region(&zip::read(bytes, wanted)?, Region::Sound, SOUND_SIZE)
+}
+
 impl Rom {
     pub fn from_zip(bytes: &[u8]) -> Result<Self, RomError> {
         let entries = zip::read(bytes, |n| FILES.iter().any(|f| f.name == n))?;
-        let mut program = vec![0; PROGRAM_SIZE];
-        let mut gfx = vec![0; GFX_SIZE];
-        for f in &FILES {
-            let entry = entries
-                .iter()
-                .find(|e| e.name == f.name)
-                .ok_or(RomError::Missing(f.name))?;
-            if zip::crc32(&entry.data) != f.crc {
-                return Err(RomError::BadChecksum(f.name));
-            }
-            let region = if f.region == Region::Program {
-                &mut program
-            } else {
-                &mut gfx
-            };
-            for (i, chunk) in entry.data.chunks(f.width).enumerate() {
-                let at = f.offset + i * f.stride;
-                region[at..at + chunk.len()].copy_from_slice(chunk);
-            }
-        }
+        let gfx = region(&entries, Region::Gfx, GFX_SIZE);
         Ok(Self {
-            program,
-            pixels: gfx::decode(&gfx),
+            program: region(&entries, Region::Program, PROGRAM_SIZE)?,
+            pixels: gfx::decode(&gfx?),
         })
     }
 
@@ -207,5 +220,6 @@ mod tests {
         };
         assert_eq!(size(Region::Program), PROGRAM_SIZE);
         assert_eq!(size(Region::Gfx), GFX_SIZE);
+        assert_eq!(size(Region::Sound), SOUND_SIZE);
     }
 }

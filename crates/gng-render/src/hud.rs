@@ -1,7 +1,7 @@
 //! Text layer: score, time, lives and messages, with the original font.
 
 use crate::{Frame, WIDTH};
-use gng_core::{Game, Phase, Weapon};
+use gng_core::{Game, Phase, Weapon, EXTRA_LIVES};
 use gng_rom::level::Tile;
 
 const LABEL: u16 = 2;
@@ -238,14 +238,24 @@ impl Frame {
         if blink {
             self.centered(game, 17, "PRESS START BUTTON", LABEL);
         }
-        let name = match game.level_index() {
-            n if game.is_exploration() => format!("EXPLORE MAP {n}"),
-            n => format!("STAGE {}", n + 1),
-        };
-        self.centered(game, 20, &name, LABEL);
-        self.centered(game, 22, "LEFT OR RIGHT TO CHOOSE", BOX);
+        for (row, (name, points)) in ["1ST BONUS", "2ND BONUS", "AND EVERY"]
+            .into_iter()
+            .zip(EXTRA_LIVES)
+            .enumerate()
+        {
+            let row = 20 + 2 * row as i32;
+            self.text(game, 15, row, name, LABEL);
+            self.text(game, 26, row, &points.to_string(), NUMBER);
+            self.text(game, 32, row, "PTS", LABEL);
+        }
         // This is the copyright sign in the font.
         self.text(game, 18, 27, "} CAPCOM 1988", FACE);
-        self.centered(game, 29, "NEW ENGINE", BOX);
+        // Here the original has the credits.
+        self.text(game, 1, 29, "NEW ENGINE", BOX);
+        let name = match game.level_index() {
+            n if game.is_exploration() => format!("EXPLORE MAP {n}"),
+            n => format!("SELECT STAGE {}", n + 1),
+        };
+        self.text(game, 47 - name.len() as i32, 29, &name, BOX);
     }
 }

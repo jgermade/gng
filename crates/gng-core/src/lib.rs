@@ -21,7 +21,7 @@ mod stage2;
 mod tentacle;
 mod weapons;
 
-pub use game::{Event, Game, Hud, Phase};
+pub use game::{Event, Game, Hud, Phase, EXTRA_LIVES};
 pub use input::Input;
 pub use intro::{Background, View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
 pub use magic::Charge;

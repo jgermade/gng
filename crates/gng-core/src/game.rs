@@ -21,6 +21,8 @@ use gng_rom::{level::PLAYABLE_LEVELS, sprite::Bounds, Level, Rom};
 
 const FRAMES_PER_SECOND: u32 = 60;
 const LIVES: u32 = 3;
+/// Points for the first extra life, for the second one, and for each one after that.
+pub const EXTRA_LIVES: [u32; 3] = [30_000, 60_000, 70_000];
 /// Frames under the clouds before the first drops, and before it pours.
 const RAIN_DROPS: u32 = 60;
 const RAIN_POURS: u32 = 240;
@@ -148,6 +150,8 @@ pub struct Game {
     checkpoint: usize,
     clock: u32,
     lives: u32,
+    /// Points for the next extra life.
+    next_life: u32,
     score: u32,
     best: u32,
     spawn_timer: u32,
@@ -166,6 +170,16 @@ pub struct Game {
     /// Chests seen since the beginning of the stage.
     chests: u32,
     events: Vec<Event>,
+}
+
+/// Points for the extra life that follows another one.
+fn life_after(points: u32) -> u32 {
+    let [first, second, others] = EXTRA_LIVES;
+    if points == first {
+        second
+    } else {
+        points + others
+    }
 }
 
 impl Game {
@@ -202,6 +216,7 @@ impl Game {
             checkpoint: 0,
             clock: 0,
             lives: LIVES,
+            next_life: EXTRA_LIVES[0],
             score: 0,
             best: 35_000,
             spawn_timer: 0,
@@ -400,6 +415,7 @@ impl Game {
                 } else if start {
                     self.score = 0;
                     self.lives = LIVES;
+                    self.next_life = EXTRA_LIVES[0];
                     self.checkpoint = 0;
                     self.player.weapon = Weapon::Lance;
                     self.reset_stage();
@@ -431,6 +447,10 @@ impl Game {
                     self.enter(Phase::Title);
                 }
             }
+        }
+        while self.score >= self.next_life {
+            self.lives += 1;
+            self.next_life = life_after(self.next_life);
         }
     }
 
@@ -1247,6 +1267,10 @@ impl Game {
     #[doc(hidden)]
     pub fn arm(&mut self, weapon: Weapon) {
         self.player.weapon = weapon;
+    }
+    /// Gives points, for tests.
+    pub fn award(&mut self, points: u32) {
+        self.score += points;
     }
 
     /// Changes the armor, for tests and debugging.

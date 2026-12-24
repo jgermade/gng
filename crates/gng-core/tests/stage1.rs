@@ -452,3 +452,18 @@ fn the_opening_scene_comes_before_the_first_stage_only() {
     begin(&mut game);
     assert_eq!((game.level_index(), game.phase()), (1, Phase::Ready));
 }
+
+#[test]
+fn points_give_extra_lives() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let start = g.hud().lives;
+    let mut after = |points| {
+        let missing = points - g.hud().score;
+        g.award(missing);
+        g.step(Input(0));
+        g.hud().lives - start
+    };
+    let points = [29_900, 30_000, 59_900, 60_000, 129_900, 130_000, 200_000];
+    assert_eq!(points.map(&mut after), [0, 1, 1, 2, 2, 3, 4]);
+}

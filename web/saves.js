@@ -2,10 +2,12 @@
 // go where the page can write at once, even while it is being closed.
 
 const NAME = 'gng-saves';
-/** The slot of the last game, which is saved by itself. */
+/** The last game, which is saved by itself, apart from the slots. */
 export const AUTO = 'auto';
-/** The pictures are apart: they are much longer. */
+/** The pictures are apart: they are much longer, and only the slots have them. */
 const PICTURE = 'gng-picture-';
+/** The slot where the game that is played was saved or loaded, or null. */
+let current = null;
 
 function read() {
   try { return JSON.parse(localStorage.getItem(NAME)) ?? {}; } catch { return {}; }
@@ -23,13 +25,20 @@ export function save(game, slot, picture = '') {
   const bytes = game.save();
   if (!bytes) return false;
   const [stage, score, lives] = [game.stage(), game.score(), game.lives()];
-  if (!write({ ...read(), [slot]: { game: pack(bytes), when: Date.now(), stage, score, lives } })) return false;
+  const kept = { game: pack(bytes), when: Date.now(), stage, score, lives };
+  if (slot === AUTO) return write({ ...read(), [AUTO]: { ...kept, slot: current } });
+  if (!write({ ...read(), [slot]: kept })) return false;
+  current = Number(slot);
   // The game counts more than its picture.
   try { localStorage.setItem(PICTURE + slot, picture); } catch { localStorage.removeItem(PICTURE + slot); }
   return true;
 }
 
-/** What is in a slot, without the game: `when`, `stage`, `score`, `lives` and `picture`. */
+/** The next game does not come from any slot. */
+export function leaveSlot() { current = null; }
+
+/** What is in a slot, without the game: `when`, `stage`, `score`, `lives` and `picture`. The last
+ * game has the `slot` that it comes from, if there is one. */
 export function look(slot) {
   const { game, ...kept } = read()[slot] ?? {};
   return game ? { ...kept, picture: localStorage.getItem(PICTURE + slot) } : null;
@@ -38,12 +47,15 @@ export function look(slot) {
 export function remove(slot) {
   const { [slot]: gone, ...others } = read();
   if (gone && write(others)) localStorage.removeItem(PICTURE + slot);
+  if (current === Number(slot)) current = null;
 }
 
 /** Goes on with the game of a slot. Returns the sounds to play then, or null if there is no game. */
 export function load(game, slot) {
   try {
     const kept = read()[slot];
-    return kept ? game.restore(unpack(kept.game)) : null;
+    const sounds = kept ? game.restore(unpack(kept.game)) : null;
+    if (sounds) current = slot === AUTO ? kept.slot ?? null : Number(slot);
+    return sounds;
   } catch { return null; }
 }

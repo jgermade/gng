@@ -3,7 +3,7 @@
 
 import { leftByPlayer } from './fullscreen.js';
 import { AUTO } from './saves.js';
-import { SLOTS, card, nameOf, nearest } from './slots.js';
+import { SLOTS, card, continueButton, nearest } from './slots.js';
 import { DEFAULT_KEYS, exchangeKey, keep, settings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -65,10 +65,19 @@ export function createMenu(game) {
     const playing = game.saves.playing();
     // While somebody plays, the last game is that one. In the title there is nothing to put in the
     // empty slots, so only the others are seen.
-    const full = (playing ? SLOTS : [AUTO, ...SLOTS]).filter(game.saves.look);
-    const shown = playing || !full.length ? SLOTS : full;
-    $('slots').replaceChildren(...shown.map((slot) => card(slot, game.saves.look(slot), playing)));
+    const last = playing ? null : game.saves.look(AUTO);
+    const full = SLOTS.filter(game.saves.look);
+    const shown = playing || !(last || full.length) ? SLOTS : full;
+    const places = shown.map((slot) => {
+      const place = document.createElement('div');
+      place.append(card(slot, game.saves.look(slot), playing));
+      if (last?.slot === slot) place.append(continueButton(last));
+      return place;
+    });
+    $('slots').replaceChildren(...places);
     $('slots').style.setProperty('--cards', shown.length);
+    // A game that was never saved in a slot.
+    $('no-slot').replaceChildren(...(last && !full.includes(last.slot) ? [continueButton(last)] : []));
   }
 
   /** Back to the cards, on a button of one of them. */
@@ -89,12 +98,12 @@ export function createMenu(game) {
   function useSlot(what, slot) {
     const kept = game.saves.look(slot);
     const save = () => openSlots(slot, game.saves.save(slot) ? `Saved in slot ${slot}.` : 'There is no game to save now.');
-    if (what === 'load') {
-      if (game.saves.load(slot)) close();
+    if (what === 'load' || what === 'continue') {
+      if (game.saves.load(what === 'load' ? slot : AUTO)) close();
       else say('This game cannot be loaded.');
     } else if (what === 'delete') {
       if (!kept) return;
-      ask(slot, `Delete ${nameOf(slot)}?`, 'Delete', 'This cannot be undone.', () => {
+      ask(slot, `Delete slot ${slot}?`, 'Delete', 'This cannot be undone.', () => {
         game.saves.remove(slot);
         openSlots(slot, 'Deleted.');
       });
@@ -175,6 +184,8 @@ export function createMenu(game) {
     $('sheet').scrollTop = 0;
     ((from && $(id).querySelector(from)) || places()[0]).focus();
     showNote();
+    // The note takes some of the place.
+    document.activeElement.scrollIntoView({ block: 'nearest' });
   }
 
   function open() {
@@ -186,12 +197,12 @@ export function createMenu(game) {
     openPage('main-page');
   }
 
-  /** Before playing, the games that can go on, with the last one first. */
+  /** Before playing, the games that can go on, with the last one chosen. */
   function offer() {
     if (![AUTO, ...SLOTS].some(game.saves.look)) return;
     open();
     offered = true;
-    openPage('saves-page', '.load');
+    openPage('saves-page', game.saves.look(AUTO) ? '.continue' : '.load');
   }
 
   function say(text) { message = text; showNote(); }
@@ -240,7 +251,7 @@ export function createMenu(game) {
     const all = places();
     const at = all.indexOf(now);
     if (at < 0) { all[0].focus(); return; }
-    if (slotHere()) { nearest(now, all, x, y)?.focus(); document.activeElement.scrollIntoView({ block: 'nearest' }); return; }
+    if (openedPage().id === 'saves-page') { nearest(now, all, x, y)?.focus(); document.activeElement.scrollIntoView({ block: 'nearest' }); return; }
     let next = all[(at + x + y + all.length) % all.length];
     const keys = now.closest('.keys');
     if (x && (!keys || !keys.contains(next))) return;
@@ -352,7 +363,7 @@ export function createMenu(game) {
   }
   $('open-menu').addEventListener('click', open);
   $('resume').addEventListener('click', close);
-  $('slots').addEventListener('click', (event) => {
+  $('saves-page').addEventListener('click', (event) => {
     const pressed = event.target.closest('[data-do]');
     if (pressed) useSlot(pressed.dataset.do, pressed.dataset.slot);
   });

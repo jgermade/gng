@@ -92,6 +92,13 @@ pub extern "C" fn waits_for_start() -> u32 {
     with(|s| u32::from(s.game.as_ref().is_some_and(waits)))
 }
 
+/// Whether the last game is over, also for who could continue it.
+#[no_mangle]
+pub extern "C" fn nobody_plays() -> u32 {
+    let nobody = |g: &Game| matches!(g.phase(), Phase::Story | Phase::Title | Phase::Demo);
+    with(|s| u32::from(s.game.as_ref().is_some_and(nobody)))
+}
+
 /// Copies the ranking to the buffer of the ZIP file and returns its address. It has
 /// [`ranking_len`] bytes.
 #[no_mangle]

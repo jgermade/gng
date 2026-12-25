@@ -5,7 +5,7 @@ import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
-import { AUTO, load, look, remove, save } from './saves.js';
+import { AUTO, leaveSlot, load, look, remove, save } from './saves.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
@@ -45,7 +45,12 @@ const menu = createMenu({
     look,
     remove,
     playing: () => game.save() !== null,
-    save: (slot) => save(game, slot, picture.small()),
+    save(slot) {
+      const done = save(game, slot, picture.small());
+      // It comes from this slot now.
+      if (done) saveAlone();
+      return done;
+    },
     load: (slot) => goOn(load(game, slot)),
   },
   applyPicture: picture.apply,
@@ -57,7 +62,7 @@ const menu = createMenu({
 followOrientation(() => game !== null);
 
 /** Keeps the game that is played. The last one stays until there is another. */
-function saveAlone() { save(game, AUTO, picture.small()); }
+function saveAlone() { save(game, AUTO); }
 
 /** After a saved game is loaded, with its sounds. Returns whether there was one. */
 function goOn(sounds) {
@@ -95,6 +100,7 @@ function run() {
     if (stepped) {
       $('start').hidden = !game.waitsForStart();
       picture.draw();
+      if (game.nobodyPlays()) leaveSlot();
       if (now - saved >= SAVE_EACH) {
         saved = now;
         saveAlone();

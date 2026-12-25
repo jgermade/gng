@@ -57,6 +57,8 @@ export async function loadEngine(url) {
     arthurAt() { return wasm.arthur_at(); },
     /** Whether the title, or the book of "CONTINUE", is shown: both wait for the start button. */
     waitsForStart() { return wasm.waits_for_start() === 1; },
+    /** Whether the last game is over, also for who could continue it. */
+    nobodyPlays() { return wasm.nobody_plays() === 1; },
     /** Asks for another width of the picture, and returns the one that it takes. */
     setWidth(width) { return wasm.set_width(width); },
     /** Whether the outlines lose their steps. */

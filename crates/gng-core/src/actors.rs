@@ -372,6 +372,8 @@ pub struct Actor {
     pot: bool,
     /// Last segment of a tentacle that was hit.
     part: usize,
+    /// When a fog begins to throw rays, and 0 if it does not.
+    rays: u32,
     /// Last places or directions, latest first, of what follows its own head.
     trail: Vec<(i32, i32)>,
     /// Frames left before magic can hit it again.
@@ -513,6 +515,9 @@ fn at_time(steps: &[(u16, u32)], mut time: u32) -> Option<usize> {
     None
 }
 
+/// Heights of the screen where gremlins hover.
+pub const HOVER_HEIGHTS: [i32; 2] = [201, 229];
+
 impl Actor {
     pub fn new(kind: Kind, x: i32, y: i32) -> Self {
         let health = match kind {
@@ -542,6 +547,7 @@ impl Actor {
             health,
             pot: false,
             part: 0,
+            rays: 0,
             trail: Vec::new(),
             guard: 0,
             remove: false,

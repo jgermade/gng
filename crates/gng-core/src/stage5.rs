@@ -87,6 +87,8 @@ pub const HOLES: [(i32, i32); 27] = [
     (976, 752),
 ];
 pub const MOST_DRAGONS: usize = 3;
+/// Frames from one dragon to the next one.
+pub const DRAGON_PERIOD: u32 = 91;
 
 /// The ladder between skulls that throw balls with chains: where Arthur makes them work.
 pub fn is_gauntlet(x: i32, y: i32) -> bool {
@@ -124,8 +126,10 @@ pub fn skull(y: i32, right: bool) -> i32 {
 
 /// Imps fly in the last rooms, before the boss.
 pub fn has_imps(x: i32, y: i32) -> bool {
-    (2700..3240).contains(&x) && y > 1480
+    (2600..3000).contains(&x) && y > 1480
 }
+/// From the left of the screen.
+pub const IMPS_COME: [i32; 4] = [32, 224, 256, 288];
 pub const MOST_IMPS: usize = 3;
 
 /// Everything is in the list of objects of the ROM.

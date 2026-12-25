@@ -684,7 +684,7 @@ impl Actor {
     pub(super) fn fourth_extra_sprites(&self, out: &mut Vec<Sprite>) {
         let (x, y) = self.body.px();
         // The head is in front of the rest.
-        out.extend(self.pieces().iter().rev().map(|p| Sprite {
+        out.extend(self.layers().iter().rev().map(|p| Sprite {
             x: p.x,
             y: p.y,
             flip: p.flip,

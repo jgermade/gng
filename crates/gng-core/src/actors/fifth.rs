@@ -6,13 +6,22 @@ use crate::{game::Event, px, rank::changed, sine, Image, Sprite, UNIT};
 /// Pieces of a dragon, and frames from one to the next one.
 const DRAGON_PIECES: usize = 8;
 const DRAGON_LAG: usize = 8;
-/// Speed of its head, and frames that it takes to turn around.
-const DRAGON_SPEED: i32 = 400;
-const DRAGON_TURN: i32 = 24;
-/// Waves of its flight: degrees to each side, in halves, and frames.
-const DRAGON_WAVE: (i32, i32) = (40, 40);
-/// It turns around when it is this far from Arthur.
-const DRAGON_REACH: i32 = 100;
+/// Its speed, straight and in a turn.
+const DRAGON_SPEED: i32 = 384;
+const DRAGON_TURNS: i32 = 363;
+/// It turns around in this many steps of 22.5 degrees.
+const DRAGON_STEPS: i32 = 8;
+/// Frames of each step: in its first two turns, in the others, which are towards the height of
+/// Arthur, and in the ones that go anywhere.
+const DRAGON_FIRST: [i32; 2] = [6, 3];
+const DRAGON_WIDE: [i32; 2] = [7, 10];
+const DRAGON_TIGHT: i32 = 4;
+/// Frames that it flies straight, towards Arthur and away from him.
+const DRAGON_NEARS: [i32; 2] = [40, 60];
+const DRAGON_LEAVES: [i32; 2] = [1, 24];
+/// Its waves: parts of the way where it goes up. It moves a pixel each two frames.
+const DRAGON_WAVE: u32 = 44;
+const DRAGON_RISES: [std::ops::Range<u32>; 3] = [0..5, 13..24, 38..44];
 
 /// Times of a ball with its chain: when it leaves the skull, when it is out, when it goes back.
 const FLAIL: [i32; 4] = [22, 50, 80, 101];
@@ -95,13 +104,36 @@ const FOG: [(i32, i32, u16); 16] = [
     (2, 21, 2),
     (32, 2, 2),
 ];
-const FOG_SPEED: i32 = 512;
-/// It flies around Arthur, stops and throws rays: frames of each part.
-const FOG_FLIES: u32 = 280;
-const FOG_STOPS: u32 = 36;
-const FOG_RAYS: u32 = 90;
-/// Distance from the eye to its rays.
-const RAY: i32 = 26;
+/// The clouds in front of its eye.
+const FOG_FRONT: [usize; 4] = [7, 10, 11, 12];
+/// What it does, one thing after another: around Arthur, still, across him or around a small
+/// circle, still again, and to a new end of its way around.
+const FOG_CIRCLES: u8 = 0;
+const FOG_WAITS: u8 = 1;
+const FOG_CROSSES: u8 = 2;
+const FOG_SPINS: u8 = 3;
+const FOG_RESTS: u8 = 4;
+const FOG_COMES: u8 = 5;
+const FOG_TIMES: [u32; 5] = [319, 30, 80, 123, 90];
+/// It crosses from side to side in more frames than from top to bottom.
+const FOG_CROSSES_WIDE: u32 = 118;
+/// Speeds to each side and up. They make its way around Arthur an ellipse of these sizes.
+const FOG_SPEED: (i32, i32) = (768, 512);
+const FOG_REACH: (i32, i32) = (118, 76);
+/// Its directions are 32. It keeps each one for these frames, around Arthur and in the circle.
+const FOG_TURNS: [u32; 2] = [8, 4];
+/// While it crosses it swings to one side: how far, and frames of each swing.
+const FOG_SWING: (i32, i32) = (30, 64);
+/// Rays come from the second time around Arthur: after how many frames, each how many, how long
+/// they live and how far they go.
+const RAYS_BEGIN: (u32, u32) = (150, 60);
+const RAYS_PERIOD: u32 = 33;
+const RAYS_LAST: u32 = 90;
+const RAYS_REACH: i32 = 33;
+/// It leaves smoke behind: frames from one to the next one, and pictures of each.
+const SMOKE_PERIOD: usize = 20;
+const SMOKE: [u16; 12] = [6, 7, 8, 9, 10, 11, 20, 20, 21, 21, 22, 22];
+const SMOKE_TICKS: usize = 5;
 
 pub fn health(kind: Kind) -> u8 {
     match kind {
@@ -241,41 +273,52 @@ impl Actor {
         }
     }
 
-    /// Flies from side to side near Arthur, turning up or down. `home` holds the direction of its
-    /// head in half degrees and the frames until it turns.
+    /// Flies from side to side near Arthur, turning up or down. `stage` counts its flights, which
+    /// are even, and its turns. `home` holds the frames of each step of a turn, negative when it
+    /// goes down, and the ones of a flight.
     fn dragon(&mut self, w: &mut World) {
         let (x, y) = self.body.px();
         let (dx, dy) = (w.target.0 - x, w.target.1 - y);
-        if self.time == 1 {
-            w.events.push(Event::DragonComes);
-            self.right = dx > 0;
-            self.home = (0, 50);
-        }
-        let heading = if self.stage == 0 {
-            self.home.1 -= 1;
-            let away = dx.abs() > DRAGON_REACH && (dx > 0) != self.right;
-            if self.home.1 <= 0 || away {
-                self.enter(1);
-                // Mostly to the height of Arthur.
-                let up = (dy > 0) != (w.rng.below(4) == 0);
-                self.home.0 = if up { 1 } else { -1 };
-            }
-            sine(self.age as i32 * 720 / DRAGON_WAVE.1) * DRAGON_WAVE.0 / UNIT
-        } else {
-            let turned = self.time as i32 * 360 / DRAGON_TURN;
-            if turned >= 360 {
-                self.right = !self.right;
-                self.enter(0);
-                self.home.1 = 36 + w.rng.below(70) as i32;
-                0
-            } else {
-                self.home.0 * turned
-            }
+        let flight = |right: bool, rng: &mut crate::Rng| {
+            let nears = (dx >= 0) == right;
+            let times = if nears { DRAGON_NEARS } else { DRAGON_LEAVES };
+            times[rng.below(2) as usize]
         };
+        if self.time == 1 && self.stage == 0 {
+            w.events.push(Event::DragonComes);
+            self.right = w.rng.below(2) == 0;
+            self.home.1 = flight(self.right, w.rng);
+        }
         self.age += 1;
-        // After half a turn the picture looks to the other side.
-        self.body.vx = self.side() * sine(heading + 180) * DRAGON_SPEED / UNIT;
-        self.body.vy = sine(heading) * DRAGON_SPEED / UNIT;
+        let step = self.home.0.abs().max(1);
+        if self.stage.is_multiple_of(2) {
+            if self.time as i32 > self.home.1 {
+                let turn = usize::from(self.stage / 2);
+                let (frames, up) = match DRAGON_FIRST.get(turn) {
+                    Some(&frames) => (frames, dy > 0),
+                    None if w.rng.below(2) == 0 => (DRAGON_TIGHT, w.rng.below(3) > 0),
+                    None => (DRAGON_WIDE[w.rng.below(2) as usize], dy > 0),
+                };
+                self.home.0 = if up { frames } else { -frames };
+                self.enter(self.stage + 1);
+            }
+        } else if self.time as i32 > step * DRAGON_STEPS {
+            self.right = !self.right;
+            self.home.1 = flight(self.right, w.rng);
+            // After the first turns all the others are alike.
+            self.enter(if self.stage < 4 { self.stage + 1 } else { 4 });
+        }
+        if self.stage.is_multiple_of(2) {
+            let wave = self.age / 2 % DRAGON_WAVE;
+            let rises = DRAGON_RISES.iter().any(|part| part.contains(&wave));
+            self.body.vx = self.side() * DRAGON_SPEED;
+            self.body.vy = if rises { 128 } else { -128 };
+        } else {
+            let step = self.home.0.abs().max(1);
+            let turned = (self.time.max(1) as i32 - 1) / step * 720 / (2 * DRAGON_STEPS);
+            self.body.vx = self.side() * sine(turned + 180) * DRAGON_TURNS / UNIT;
+            self.body.vy = self.home.0.signum() * sine(turned) * DRAGON_TURNS / UNIT;
+        }
         self.body.advance();
         self.trail.insert(0, self.body.px());
         self.trail.truncate(DRAGON_LAG * DRAGON_PIECES + 4);
@@ -292,46 +335,127 @@ impl Actor {
         (side, if dy > 0 { 2 - steep } else { 2 + steep })
     }
 
-    /// Circles around Arthur, stops to throw rays, and goes on. Its smoke follows the eye.
+    /// Goes around Arthur, across him, and around him again. Its smoke follows the eye. `home`
+    /// holds its direction, of 32 clockwise from the top, and to which side it turns. `rays` is
+    /// when its rays begin, and `age` the time since it goes around him.
     fn fog(&mut self, w: &mut World) {
         let (x, y) = self.body.px();
         let (dx, dy) = (w.target.0 - x, w.target.1 - y);
+        if self.trail.is_empty() {
+            self.enter(FOG_COMES);
+            self.aim_fog(w);
+        }
+        self.age += 1;
+        // The eye looks at Arthur.
+        self.frame = u16::from(dx > 0);
+        let across = dx.abs() > dy.abs();
+        let speed = |direction: i32| {
+            let angle = direction * 720 / 32;
+            let (side, up) = (sine(angle), sine(angle + 180));
+            (side * FOG_SPEED.0 / UNIT, up * FOG_SPEED.1 / UNIT)
+        };
+        self.body.vx = 0;
+        self.body.vy = 0;
+        let lasts = match self.stage {
+            FOG_CIRCLES => changed(FOG_TIMES[0], w.grade.unsigned(0x3_38CA)),
+            FOG_CROSSES if self.right => FOG_CROSSES_WIDE,
+            stage => FOG_TIMES.get(usize::from(stage)).copied().unwrap_or(200),
+        };
         match self.stage {
-            0 => {
+            FOG_CIRCLES => {
                 if self.time % 90 == 1 {
                     w.events.push(Event::CloudRumbles);
                 }
-                // `home.0` is its direction. It turns to Arthur slowly, so it goes around him.
-                if self.age == 0 {
-                    self.home.0 = 360;
+                (self.body.vx, self.body.vy) = speed(self.home.0);
+                if self.time.is_multiple_of(FOG_TURNS[0]) {
+                    self.home.0 = (self.home.0 + self.home.1).rem_euclid(32);
                 }
-                self.age += 1;
-                let (cos, sin) = (sine(self.home.0 + 180), sine(self.home.0));
-                let left = cos / 16 * dy > sin / 16 * dx;
-                self.home.0 += if left { 3 } else { -3 };
-                self.body.vx = cos * FOG_SPEED / UNIT;
-                self.body.vy = sin * FOG_SPEED / UNIT;
-                self.body.advance();
-                if self.time >= changed(FOG_FLIES, w.grade.unsigned(0x3_38CA)) {
-                    self.enter(1);
-                }
-            }
-            _ => {
-                if self.time == FOG_STOPS {
+                let shoots = self.rays > 0 && self.age == self.rays;
+                if shoots {
                     w.events.push(Event::CloudRushes);
                 }
-                if self.time >= FOG_STOPS + FOG_RAYS {
-                    self.enter(0);
+            }
+            FOG_CROSSES => {
+                // The way is chosen when it begins, and kept in the direction.
+                let side = if self.home.0 < 16 { 1 } else { -1 };
+                let angle = |time: i32| sine(time * 720 / FOG_SWING.1 + 180);
+                let time = self.time as i32;
+                let swing = px(FOG_SWING.0) * (angle(time - 1) - angle(time)) / UNIT;
+                if self.right {
+                    self.body.vx = side * FOG_SPEED.1;
+                    self.body.vy = -swing;
+                } else {
+                    self.body.vx = swing;
+                    self.body.vy = side * FOG_SPEED.1;
                 }
             }
+            FOG_SPINS => {
+                let angle = self.home.0 * 720 / 32;
+                self.body.vx = sine(angle) * FOG_SPEED.1 / UNIT;
+                self.body.vy = sine(angle + 180) * FOG_SPEED.1 / UNIT;
+                if self.time.is_multiple_of(FOG_TURNS[1]) {
+                    self.home.0 = (self.home.0 + self.home.1).rem_euclid(32);
+                }
+            }
+            FOG_COMES => {
+                let end = self.fog_end(w.target);
+                let (dx, dy) = (end.0 - x, end.1 - y);
+                let distance = (dx * dx + dy * dy).isqrt().max(1);
+                self.body.vx = dx * FOG_SPEED.0 / distance;
+                self.body.vy = dy * FOG_SPEED.1 / distance;
+                if distance < 4 {
+                    self.age = 0;
+                    self.enter(FOG_CIRCLES);
+                }
+            }
+            _ => {}
         }
-        // It blinks from time to time.
-        self.frame = [2, 1, 0, 0, 0, 0, 0, 1][(self.age / 12 % 8) as usize];
-        if self.stage == 1 {
-            self.frame = 0;
+        self.body.advance();
+        if self.stage != FOG_COMES && self.time >= lasts {
+            match self.stage {
+                FOG_WAITS if w.rng.below(2) == 0 => self.enter(FOG_SPINS),
+                FOG_WAITS => {
+                    self.right = across;
+                    let ahead = if across { dx > 0 } else { dy > 0 };
+                    self.home.0 = if ahead { 0 } else { 16 };
+                    self.enter(FOG_CROSSES);
+                }
+                FOG_CROSSES => self.enter(FOG_RESTS),
+                FOG_RESTS => {
+                    self.rays = RAYS_BEGIN.0 + w.rng.below(RAYS_BEGIN.1);
+                    self.enter(FOG_COMES);
+                    self.aim_fog(w);
+                }
+                stage => self.enter(stage + 1),
+            }
         }
         self.trail.insert(0, self.body.px());
-        self.trail.truncate(FOG.len() + 1);
+        self.trail.truncate(SMOKE.len() * SMOKE_TICKS);
+    }
+
+    /// Chooses the end of the way around Arthur where it goes on, which is never the nearest one,
+    /// and to which side it goes from there.
+    fn aim_fog(&mut self, w: &mut World) {
+        let (x, y) = self.body.px();
+        let (dx, dy) = (x - w.target.0, y - w.target.1);
+        self.home.1 = if w.rng.below(2) == 0 { 1 } else { -1 };
+        let other = w.rng.below(2) as i32;
+        let quarter = if dx.abs() * FOG_REACH.1 > dy.abs() * FOG_REACH.0 {
+            2 * other
+        } else {
+            1 + 2 * other
+        };
+        // At the top it goes to a side, at a side up or down.
+        self.home.0 = (8 * quarter + 8 * self.home.1).rem_euclid(32);
+    }
+
+    /// The place where it begins to go around Arthur in its direction.
+    fn fog_end(&self, target: (i32, i32)) -> (i32, i32) {
+        let angle = (self.home.0 - 8 * self.home.1) * 720 / 32;
+        (
+            target.0 + sine(angle) * FOG_REACH.0 / UNIT,
+            target.1 + sine(angle + 180) * FOG_REACH.1 / UNIT,
+        )
     }
 
     pub(super) fn fifth_pieces(&self) -> Vec<Piece> {
@@ -406,40 +530,105 @@ impl Actor {
                 ]
             }
             Kind::Fog if !self.trail.is_empty() => {
-                let mut pieces = vec![piece(x, y, false, table::FOG, self.frame, 130)];
+                let mut pieces = vec![piece(x, y, self.frame == 1, table::FOG, 0, 130)];
                 pieces.extend(self.rays().into_iter().map(|(dx, dy, frame)| {
                     piece(x + dx, y + dy, dx * dy < 0, table::RAY, frame, 139)
                 }));
                 for (i, &(dx, dy, size)) in FOG.iter().enumerate() {
-                    let (x, y) = self.trail[i.min(self.trail.len() - 1)];
-                    let turn = ((self.age / 5 + i as u32) % 3) as u16;
+                    let lag = self.fog_lag((dx, dy)).min(self.trail.len() - 1);
+                    let (x, y) = self.trail[lag];
+                    let turn = ((self.age / 11 + i as u32) % 3) as u16;
                     let frame = 3 + 3 * size + turn;
                     pieces.push(piece(x + dx, y + dy, false, table::FOG, frame, 132));
                 }
+                pieces.extend(self.smoke());
                 pieces
             }
             _ => Vec::new(),
         }
     }
 
-    /// Rays around the eye of a fog: place and picture.
+    /// The pieces from front to back. Some clouds hide the lids of the eye of a fog.
+    pub(super) fn layers(&self) -> Vec<Piece> {
+        let mut pieces = self.pieces();
+        if self.kind == Kind::Fog && !pieces.is_empty() {
+            let clouds = 1 + self.rays().len();
+            for (i, cloud) in FOG_FRONT.into_iter().enumerate() {
+                let front = pieces.remove(clouds + cloud);
+                pieces.insert(i, front);
+            }
+        }
+        pieces
+    }
+
+    /// How many frames late a cloud follows the eye. Only while it crosses, the ones behind stay
+    /// more and more behind.
+    fn fog_lag(&self, (dx, dy): (i32, i32)) -> usize {
+        let ahead = if self.home.0 < 16 { 1 } else { -1 };
+        let behind = if self.right { -dx } else { -dy } * ahead > 0;
+        match self.stage {
+            FOG_CROSSES if behind => (self.time as usize).min(8 + self.time as usize / 9),
+            FOG_CROSSES => 0,
+            FOG_RESTS if behind => 20usize.saturating_sub(self.time as usize / 2),
+            _ => 2,
+        }
+    }
+
+    /// Rays that leave the eye of a fog, in groups that make a cross or an X: place and picture.
+    /// They blink between two pictures and nothing.
     fn rays(&self) -> Vec<(i32, i32, u16)> {
-        let Some(time) = self.time.checked_sub(FOG_STOPS).filter(|_| self.stage == 1) else {
-            return Vec::new();
-        };
-        let red = u16::from(time % 30 >= 15);
-        (0..8)
-            .map(|i| {
-                let angle = i * 90;
-                let (dx, dy) = (sine(angle + 180) * RAY / UNIT, sine(angle) * RAY / UNIT);
-                let frame = match i % 4 {
-                    0 => 4,
-                    2 => 0,
+        let mut rays = Vec::new();
+        let ends = FOG_TIMES[0] + FOG_TIMES[1];
+        if self.rays == 0 {
+            return rays;
+        }
+        for (group, born) in (self.rays..ends).step_by(RAYS_PERIOD as usize).enumerate() {
+            let Some(time) = self.age.checked_sub(born).filter(|t| *t < RAYS_LAST) else {
+                continue;
+            };
+            let other = match time / 4 % 4 {
+                0 => 0,
+                2 => 1,
+                _ => continue,
+            };
+            let far = time as i32 * RAYS_REACH / RAYS_LAST as i32;
+            for i in 0..4 {
+                let angle = i * 180 + (group as i32 % 2) * 90;
+                let (dx, dy) = (sine(angle + 180).signum(), sine(angle).signum());
+                let frame = match (dx, dy) {
+                    (_, 0) => 4,
+                    (0, _) => 0,
                     _ => 2,
                 };
-                (dx, dy, frame + red)
-            })
-            .collect()
+                let far = if dx * dy == 0 { far } else { far * 7 / 10 };
+                rays.push((dx * far, dy * far, frame + other));
+            }
+        }
+        rays
+    }
+
+    /// Smoke that a fog leaves behind, which stays there. It is drawn in half of the frames.
+    fn smoke(&self) -> Vec<Piece> {
+        let mut smoke = Vec::new();
+        for (i, age) in (self.age as usize % SMOKE_PERIOD..self.trail.len())
+            .step_by(SMOKE_PERIOD)
+            .enumerate()
+        {
+            let (x, y) = self.trail[age];
+            let (dx, dy) = (x - self.trail[0].0, y - self.trail[0].1);
+            if dx * dx + dy * dy < 24 * 24 || (self.age as usize + i) % 2 == 1 {
+                continue;
+            }
+            let frame = SMOKE[age / SMOKE_TICKS];
+            smoke.push(Piece {
+                x: x - 4,
+                y: y - 8,
+                flip: false,
+                image: Image::Table(table::FOG, frame),
+                boxes: None,
+            });
+        }
+        smoke
     }
 
     /// Ends of what is around a demon: while it lives Arthur cannot go past it.

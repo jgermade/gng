@@ -170,7 +170,7 @@ fn dragons_come_out_of_the_walls() {
         let head = |s: &&gng_core::Sprite| matches!(s.image, Image::Table(0x3_044A, 0..=9));
         most = most.max(g.sprites().iter().filter(head).count());
     }
-    assert!((2..=3).contains(&most), "{most} dragons");
+    assert_eq!(most, 3);
 }
 
 /// Beats the boss and takes the key.
@@ -215,7 +215,10 @@ fn take_the_key(g: &mut Game) {
     assert!(wins > 0, "Arthur at {:?}", g.player().body.px());
     println!("won after {last} frames");
     for t in 0..900 {
-        let input = match 3460 - g.player().body.px().0 {
+        // It rests where it finds the floor, which depends on where the boss was.
+        let key = |s: gng_core::Sprite| matches!(s.image, Image::Table(0x4_B066, _)).then_some(s.x);
+        let key = g.sprites().into_iter().find_map(key).unwrap_or(3460);
+        let input = match key - g.player().body.px().0 {
             3.. => Input::RIGHT,
             ..-3 => Input::LEFT,
             _ => 0,
@@ -286,4 +289,92 @@ fn the_last_door_only_opens_for_the_cannon() {
     }
     assert_eq!((g.level_index(), maps), (9, 0));
     assert_eq!(g.hud().weapon, Some(Weapon::Cannon));
+}
+
+#[test]
+fn a_fog_goes_around_arthur_and_then_throws_rays() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(2400, 1290);
+    // The nearest eye and the rays, from the time when the fog comes around him.
+    let (mut path, mut rays) = (Vec::new(), Vec::new());
+    for t in 0..1100 {
+        g.protect(9);
+        g.step(Input(0));
+        let sprites = g.sprites();
+        let count = |table| {
+            let of = |s: &&gng_core::Sprite| matches!(s.image, Image::Table(t, _) if t == table);
+            sprites.iter().filter(of).count()
+        };
+        let eye = |s: &&gng_core::Sprite| matches!(s.image, Image::Table(0x3_3A5A, 0));
+        let Some(eye) = sprites.iter().find(eye) else {
+            continue;
+        };
+        let at = g.player().body.px();
+        path.push((eye.x - at.0, eye.y - at.1));
+        if count(0x3_4502) > 0 {
+            rays.push(t);
+        }
+    }
+    // An ellipse, as wide as in the original.
+    let around = &path[70..330];
+    let wide = around.iter().map(|p| p.0.abs()).max().unwrap();
+    let high = around.iter().map(|p| p.1.abs()).max().unwrap();
+    assert!(
+        (115..=130).contains(&wide) && (74..=95).contains(&high),
+        "{wide} {high}"
+    );
+    // Then it stops twice, and only the next time there are rays.
+    let still = path.windows(2).filter(|p| p[0] == p[1]).count();
+    assert!(still >= 119, "{still}");
+    assert!(rays.len() > 100 && rays[0] > 700, "{rays:?}");
+}
+
+#[test]
+fn imps_come_only_to_the_rooms_before_the_boss() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let mut most_at = |x, y| {
+        g.teleport(x, y);
+        (0..1500)
+            .map(|_| {
+                g.protect(9);
+                g.step(Input(0));
+                let imp = |s: &gng_core::Sprite| matches!(s.image, Image::Table(0x2_E876, _));
+                g.sprites().into_iter().filter(imp).count()
+            })
+            .max()
+    };
+    assert_eq!(most_at(2400, 1290), Some(0));
+    assert_eq!(most_at(2900, 1620), Some(3));
+}
+
+#[test]
+fn an_imp_waits_after_its_dive_and_goes_away_down() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(2900, 1620);
+    // The imp that has been longest in the same place.
+    let (mut at, mut still) = ((0, 0), 0);
+    for _ in 0..12_000 {
+        g.protect(9);
+        g.step(Input(0));
+        let imps: Vec<_> = g
+            .sprites()
+            .into_iter()
+            .filter(|s| matches!(s.image, Image::Table(0x2_E876, _)))
+            .map(|s| (s.x, s.y))
+            .collect();
+        if imps.contains(&at) {
+            still += 1;
+        } else if still >= 200 {
+            assert_eq!(still, 257);
+            assert!(imps.iter().any(|&(x, y)| x == at.0 && y < at.1));
+            return;
+        } else {
+            still = 0;
+            at = imps.into_iter().find(|i| i.1 > 1700).unwrap_or(at);
+        }
+    }
+    panic!("no imp has dived");
 }

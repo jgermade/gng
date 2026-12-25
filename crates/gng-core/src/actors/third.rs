@@ -60,12 +60,25 @@ const SWORD_SPEED: i32 = 153;
 mod gremlin {
     pub const COMES: u8 = 0;
     pub const HOVERS: u8 = 1;
-    /// Goes down to Arthur and up again.
+    /// Goes down to Arthur and up again on the other side.
     pub const DIVES: u8 = 2;
     /// Goes down from side to side until it leaves the screen.
     pub const SWINGS: u8 = 3;
+    /// Goes away up, and soon comes back swinging.
     pub const LEAVES: u8 = 4;
+    /// Stays still after a dive.
+    pub const RESTS: u8 = 5;
+    /// Goes away down.
+    pub const SINKS: u8 = 6;
 }
+/// Speed of a gremlin that comes or goes straight.
+const CLIMB: i32 = 384;
+/// Each time that it can choose to stop hovering, and one of how many times it does.
+const CHOICE: (u32, u32) = (32, 16);
+/// Frames that it stays still after a dive, besides the two in which it stops and begins to go.
+const DIVE_REST: u32 = 255;
+/// How high over the bottom of the screen it goes before it comes back.
+const OVER: i32 = 300;
 /// Speed of a gremlin that dives or swings.
 const DIVE_SPEED: i32 = 530;
 /// Frames of a swing to both sides, and its widest angle from the vertical in half degrees.
@@ -432,7 +445,7 @@ impl Actor {
         self.frame = [0, 1, 2, 1][(self.time / 5 % 4) as usize];
         match self.stage {
             gremlin::COMES => {
-                self.body.vy = -384;
+                self.body.vy = -CLIMB;
                 // `home` is where it hovers, on the screen.
                 if y - w.camera.1 <= self.home.1 {
                     self.enter(gremlin::HOVERS);
@@ -452,41 +465,53 @@ impl Actor {
                 if throws && near && w.rng.below(4) > 0 {
                     w.spawned.push(Actor::new(Kind::Stone, x, y - 14));
                 }
-                if self.age > 400 && self.age.is_multiple_of(40) && w.rng.below(16) == 0 {
-                    if near && w.rng.below(2) == 0 {
-                        self.turns_to(w);
-                        self.enter(gremlin::DIVES);
-                        w.events.push(Event::GremlinDives);
-                    } else {
-                        self.enter(gremlin::LEAVES);
-                    }
+                if self.age > CHOICE.0
+                    && self.age.is_multiple_of(CHOICE.0)
+                    && w.rng.below(CHOICE.1) == 0
+                {
+                    self.enter(match w.rng.below(5) {
+                        0 => gremlin::LEAVES,
+                        1 | 2 => gremlin::SWINGS,
+                        _ => gremlin::DIVES,
+                    });
                 }
             }
             gremlin::DIVES => {
                 // Down, towards Arthur, and then up at the other side.
+                self.sets_off(w);
                 let angle = dive_angle(time);
                 self.glide(angle);
                 if angle == -360 && y - w.camera.1 >= self.home.1 {
-                    self.enter(gremlin::HOVERS);
+                    (self.body.vx, self.body.vy) = (0, 0);
+                    self.enter(gremlin::RESTS);
                 }
             }
             gremlin::SWINGS => {
-                if self.time == 1 {
-                    self.turns_to(w);
-                    w.events.push(Event::GremlinDives);
-                }
+                self.sets_off(w);
                 self.glide(swing_angle(time));
             }
-            _ => {
-                self.body.vy = 384;
-                self.remove |= y > w.camera.1 + 287;
+            gremlin::LEAVES => {
+                self.body.vy = CLIMB;
+                if y > w.camera.1 + OVER {
+                    self.enter(gremlin::SWINGS);
+                }
             }
+            gremlin::RESTS => {
+                if self.time > DIVE_REST {
+                    self.enter(gremlin::SINKS);
+                }
+            }
+            _ => self.body.vy = -CLIMB,
         }
         self.body.advance();
     }
 
-    /// `right` is the side of Arthur, and `home.0` keeps it.
-    fn turns_to(&mut self, w: &World) {
+    /// Begins to dive or swing to the side of Arthur, that `home.0` keeps.
+    fn sets_off(&mut self, w: &mut World) {
+        if self.time > 1 {
+            return;
+        }
+        w.events.push(Event::GremlinDives);
         self.home.0 = if w.target.0 > self.body.px().0 { 1 } else { -1 };
     }
 
@@ -515,7 +540,7 @@ impl Actor {
         match self.kind {
             Kind::Gremlin { pot: true, .. } => out.push(Sprite {
                 x,
-                y: y + 16,
+                y: y + 24,
                 flip: false,
                 image: Image::Table(table::ITEMS, 0),
             }),
@@ -624,13 +649,6 @@ impl Actor {
         gremlin.home.1 = height;
         gremlin
     }
-
-    /// A gremlin that swings down from the top of the screen.
-    pub fn gremlin_that_swings(pot: bool, gray: bool, x: i32, camera_y: i32) -> Self {
-        let mut gremlin = Self::new(Kind::Gremlin { pot, gray }, x, camera_y + 288);
-        gremlin.stage = gremlin::SWINGS;
-        gremlin
-    }
 }
 
 #[cfg(test)]
@@ -671,7 +689,7 @@ mod tests {
     #[test]
     fn gremlins_swing_and_dive_as_in_the_original() {
         let fly = |angles: &mut dyn Iterator<Item = i32>| {
-            let mut g = Actor::gremlin_that_swings(false, false, 0, 0);
+            let mut g = Actor::gremlin_at(false, false, 0, 17, 0);
             g.home.0 = 1;
             let path: Vec<_> = angles
                 .map(|angle| {

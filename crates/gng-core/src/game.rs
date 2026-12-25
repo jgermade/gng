@@ -1619,16 +1619,11 @@ impl Game {
                 return;
             }
             let pot = self.rng.below(5) == 0;
-            if self.rng.below(4) == 0 {
-                let side = if self.rng.below(2) == 0 { 1 } else { -1 };
-                let from = x + side * (30 + self.rng.below(70) as i32);
-                Actor::gremlin_that_swings(pot, false, from, cy)
-            } else {
-                // They come from the same places, if the screen shows them.
-                let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
-                let nest = stage3::NESTS[place].clamp(cx + 16, cx + SCREEN_W - 16);
-                Actor::gremlin_at(pot, false, nest, cy, 190 + self.rng.below(40) as i32)
-            }
+            // They come from the same places, if the screen shows them.
+            let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
+            let nest = stage3::NESTS[place].clamp(cx + 16, cx + SCREEN_W - 16);
+            let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
+            Actor::gremlin_at(pot, false, nest, cy, height)
         } else if stage3::INSECTS.contains(&x) {
             self.spawn_timer = 300;
             Actor::new(Kind::Insect, cx + SCREEN_W, y)
@@ -1699,14 +1694,16 @@ impl Game {
         }
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         let born = if stage5::has_imps(x, y) {
-            self.spawn_timer = 90 + self.rng.below(120);
+            self.spawn_timer = 20 + self.rng.below(100);
             if count(|k| matches!(k, Kind::Gremlin { .. })) >= stage5::MOST_IMPS {
                 return;
             }
-            let from = x + [-130, -50, 70, 130][self.rng.below(4) as usize];
-            Actor::gremlin_at(false, true, from, cy, 190 + self.rng.below(35) as i32)
+            let pot = self.rng.below(8) == 0;
+            let from = cx + stage5::IMPS_COME[self.rng.below(4) as usize];
+            let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
+            Actor::gremlin_at(pot, true, from, cy, height)
         } else {
-            self.spawn_timer = 60 + self.rng.below(120);
+            self.spawn_timer = stage5::DRAGON_PERIOD;
             if count(|k| *k == Kind::Dragon) >= stage5::MOST_DRAGONS {
                 return;
             }

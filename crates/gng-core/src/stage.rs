@@ -92,6 +92,29 @@ pub fn objects(rom: &Rom, list: std::ops::Range<u32>) -> impl Iterator<Item = Ob
     found.into_iter()
 }
 
+/// Height of a reaper over the ground.
+pub const REAPER_STANDS: i32 = 17;
+
+/// A reaper that waits before it peeks out, from the first byte of its parameter.
+pub fn lurker(look: u8) -> Kind {
+    let wait = match look {
+        0x46 => 100,
+        0x47 => 189,
+        _ => 250,
+    };
+    Kind::Lurker { stone: false, wait }
+}
+
+/// A tomb, whose reapers wait before they break it.
+pub fn tomb(look: u8) -> Kind {
+    let wait = match look {
+        0x43 => 137,
+        0x44 => 227,
+        _ => 318,
+    };
+    Kind::Tomb { wait }
+}
+
 /// The point that makes a chest rise, from its parameter in the list. The chest rests on the
 /// highest side of the first slope under `from`.
 pub fn bait(object: &Object, terrain: &Terrain, from: i32) -> Kind {

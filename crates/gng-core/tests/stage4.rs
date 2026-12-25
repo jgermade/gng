@@ -1,7 +1,7 @@
 //! Plays the fourth stage with the real ROM, given by the `GNG_ROM` environment variable.
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
-use gng_core::{Event, Game, Input, Phase};
+use gng_core::{Event, Game, Image, Input, Phase};
 use gng_rom::Rom;
 
 const LEVEL: usize = 5;
@@ -450,4 +450,60 @@ fn the_boss_leaves_a_bridge_to_the_door() {
         g.step(Input(0));
     }
     assert_eq!(g.level_index(), 7);
+}
+
+/// Where the pictures of a table are first seen, with Arthur still in a place.
+fn first_places(g: &mut Game, at: (i32, i32), table: u32, frames: u32) -> Vec<(u32, (i32, i32))> {
+    g.teleport(at.0, at.1);
+    let (mut last, mut found): (Vec<(i32, i32)>, Vec<_>) = (Vec::new(), Vec::new());
+    for t in 0..frames {
+        g.protect(9);
+        g.step(Input(0));
+        let of = |s: &gng_core::Sprite| matches!(s.image, Image::Table(t, _) if t == table);
+        let now: Vec<_> = g.sprites().into_iter().filter(of).collect();
+        let now: Vec<_> = now.into_iter().map(|s| (s.x, s.y)).collect();
+        let near = |a: &(i32, i32), b: &(i32, i32)| (a.0 - b.0).abs() < 4 && (a.1 - b.1).abs() < 12;
+        found.extend(
+            now.iter()
+                .filter(|n| !last.iter().any(|l| near(n, l)))
+                .map(|&n| (t, n)),
+        );
+        last = now;
+    }
+    found
+}
+
+#[test]
+fn reapers_come_from_the_tombs_of_the_list() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    // One each 242 frames, while there are less than three.
+    let tomb = first_places(g, (1700, 1900), 0x7_0408, 1500);
+    let tomb: Vec<_> = tomb.into_iter().filter(|(_, at)| at.0 == 1832).collect();
+    assert!((4..=7).contains(&tomb.len()), "{tomb:?}");
+    // Nobody comes after Arthur in the last part of the forest.
+    let end = first_places(g, (2550, 1937), 0x7_0408, 900);
+    assert!(end.is_empty(), "{end:?}");
+}
+
+#[test]
+fn bugs_come_from_the_holes_of_the_ice() {
+    const HOLE: u32 = 0x3_2488;
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    let places = first_places(g, (3300, 1180), HOLE, 2500);
+    // Arthur slides from the first ones to the others.
+    let known = [
+        (3232, 1120),
+        (3168, 1104),
+        (3088, 1084),
+        (2992, 1060),
+        (2960, 960),
+        (3056, 912),
+    ];
+    assert!(places.len() >= 2, "{places:?}");
+    assert!(
+        places.iter().all(|(_, at)| known.contains(at)),
+        "{places:?}"
+    );
 }

@@ -3,7 +3,7 @@
 use crate::{
     actors::Kind,
     physics::Terrain,
-    stage::{at, bait, objects, Ending, Placement, Stage},
+    stage::{at, bait, lurker, objects, tomb, Ending, Placement, Stage, REAPER_STANDS},
 };
 use gng_rom::{Level, Rom};
 
@@ -39,7 +39,7 @@ pub const BOSS_TRIGGER: i32 = 5080;
 /// Its list of objects in the ROM.
 const OBJECTS: std::ops::Range<u32> = 0x1_92E8..0x1_95F0;
 /// Height of the center of most things over the ground.
-const STANDS: i32 = 17;
+const STANDS: i32 = REAPER_STANDS;
 
 /// What there is in a place, from the list of the ROM.
 pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
@@ -54,22 +54,12 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
                 Kind::Grave { look: look as u8 }
             }
             0x0401 => {
-                settle(STANDS);
-                let wait = match look {
-                    0x46 => 100,
-                    0x47 => 189,
-                    _ => 250,
-                };
-                Kind::Lurker { stone: false, wait }
+                settle(REAPER_STANDS);
+                lurker(look as u8)
             }
             0x0400 => {
-                settle(STANDS);
-                let wait = match look {
-                    0x43 => 137,
-                    0x44 => 227,
-                    _ => 318,
-                };
-                Kind::Tomb { wait }
+                settle(REAPER_STANDS);
+                tomb(look as u8)
             }
             // This one never came in the original.
             0x0009 if look == 0x0A => return None,

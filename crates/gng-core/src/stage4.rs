@@ -4,7 +4,9 @@
 use crate::{
     actors::Kind,
     physics::{Block, Terrain},
-    stage::{at, bait, boxes, objects, Ending, Placement, Stage},
+    stage::{
+        at, bait, boxes, lurker, objects, tomb, Ending, Object, Placement, Stage, REAPER_STANDS,
+    },
 };
 use gng_rom::{Level, Rom};
 
@@ -62,11 +64,25 @@ pub const fn drown_height(x: i32) -> i32 {
     }
 }
 
-/// Where reapers rise from the grass or break the stone, all the time.
-pub const GRAVES: [std::ops::Range<i32>; 2] = [600..1080, 1760..2300];
-pub const TOMBS: [std::ops::Range<i32>; 3] = [192..600, 1080..1400, 1500..1760];
-/// Bugs come out of the ice while Arthur is in this part.
-pub const BUGS: std::ops::Range<i32> = 900..1880;
+/// Where reapers come after Arthur besides those of the list, as in the first stage.
+pub const REAPERS: std::ops::Range<i32> = 0..1160;
+/// Holes of the ice where bugs come out, and frames between them.
+pub const HOLES: [(i32, i32); 12] = [
+    (2816, 1752),
+    (2976, 1792),
+    (3120, 1632),
+    (3200, 1592),
+    (3200, 1528),
+    (3024, 1488),
+    (3232, 1120),
+    (3168, 1104),
+    (3088, 1084),
+    (2992, 1060),
+    (2960, 960),
+    (3056, 912),
+];
+pub const BUG_PERIOD: u32 = 151;
+pub const MOST_BUGS: usize = 3;
 
 /// Where Arthur wakes the boss up, how far the view goes until he beats it, and where the shell
 /// ends.
@@ -198,11 +214,12 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
         level,
         blocks: &walls,
     };
+    let settled = |o: &Object| terrain.surface(o.x, o.y, 8, 200).unwrap_or(o.y) + REAPER_STANDS;
     let listed = objects(rom, OBJECTS).filter_map(|object| {
         let look = (object.look >> 8) as u8;
         let kind = match object.kind {
-            0x0403 => Kind::Reaper { stone: false },
-            0x041F => Kind::Reaper { stone: true },
+            0x0403 => return Some(at(tomb(look), object.x, settled(&object))),
+            0x041F => return Some(at(lurker(look), object.x, settled(&object))),
             // This one rises over the head of a face.
             0x0B1D if object.x == 1536 => Kind::Bait {
                 shift: (-80, -23),

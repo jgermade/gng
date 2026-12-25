@@ -1436,7 +1436,7 @@ impl Game {
             stage5::LEVEL => return self.spawn_fifth(),
             _ => {}
         }
-        self.haunt();
+        self.haunt(stage1::REAPERS);
         if self.spawn_timer > 0 {
             return;
         }
@@ -1480,8 +1480,8 @@ impl Game {
         }
     }
 
-    /// There are always two reapers after Arthur in the first stage. Tombs let more out.
-    fn haunt(&mut self) {
+    /// There are always two reapers after Arthur in a part of the stage. Tombs let more out.
+    fn haunt(&mut self, free: std::ops::Range<i32>) {
         /// Frames between reapers of the same tomb, and how many stop it.
         const TOMB_PERIOD: u32 = 242;
         const CROWD: usize = 3;
@@ -1507,7 +1507,7 @@ impl Game {
         }
         let most = changed(2, self.grade().byte(0x1_C014)) as usize;
         let sooner = self.grade().word(0x1_C33C, 16);
-        if !stage1::REAPERS.contains(&x) {
+        if !free.contains(&x) {
             self.haunts.clear();
         } else if alive + self.haunts.len() < most {
             let pause = 3 + self.rng.below(26);
@@ -1635,47 +1635,29 @@ impl Game {
 
     /// The same for the fourth stage: reapers in the forest, and bugs under the ice.
     fn spawn_fourth(&mut self) {
+        self.haunt(stage4::REAPERS);
         if self.spawn_timer > 0 {
             return;
         }
-        let (x, y) = self.player.body.px();
-        let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
-        let terrain = Terrain {
-            level: &self.level,
-            blocks: &[],
-        };
-        let born = if x < stage4::FOREST_END {
-            self.spawn_timer = 200 + self.rng.below(200);
-            if count(|k| matches!(k, Kind::Reaper { .. })) >= 2 {
-                return;
-            }
-            let from = x + [110, 150, 200, -110][self.rng.below(4) as usize];
-            let stone = stage4::TOMBS.iter().any(|r| r.contains(&from));
-            if !stone && !stage4::GRAVES.iter().any(|r| r.contains(&from)) {
-                return;
-            }
-            let Some(ground) = terrain.surface(from, y, 80, 80) else {
-                return;
-            };
-            Actor::new(Kind::Reaper { stone }, from, ground + 18)
-        } else if stage4::BUGS.contains(&y) {
-            self.spawn_timer = 150 + self.rng.below(250);
-            if count(|k| matches!(k, Kind::Hole | Kind::Bug)) >= 2 {
-                return;
-            }
-            let from = x + [70, 130, 180, -70, -130, -180][self.rng.below(6) as usize];
-            let ice = |ground: &i32| stage4::is_ice(from, *ground);
-            let Some(ground) = terrain.surface(from, y, 60, 90).filter(ice) else {
-                self.spawn_timer = 20;
-                return;
-            };
-            let mut hole = Actor::new(Kind::Hole, from, ground + 7);
-            hole.right = x > from;
-            hole
-        } else {
+        self.spawn_timer = stage4::BUG_PERIOD;
+        let bug = |a: &Actor| matches!(a.kind, Kind::Hole | Kind::Bug);
+        let bugs = || self.actors.iter().map(|(a, _)| a).filter(|a| bug(a));
+        if bugs().count() >= stage4::MOST_BUGS {
             return;
-        };
-        self.actors.push((born, None));
+        }
+        let (cx, cy) = self.camera;
+        let holes: Vec<_> = stage4::HOLES
+            .into_iter()
+            .filter(|h| (cx..cx + SCREEN_W).contains(&h.0) && (cy..cy + 224).contains(&h.1))
+            .filter(|&h| bugs().all(|b| b.kind == Kind::Bug || b.body.px() != h))
+            .collect();
+        if holes.is_empty() {
+            return;
+        }
+        let (from, y) = holes[self.rng.below(holes.len() as u32) as usize];
+        let mut hole = Actor::new(Kind::Hole, from, y);
+        hole.right = self.player.body.px().0 > from;
+        self.actors.push((hole, None));
     }
 
     /// The same for the fifth stage: dragons, the balls of the skulls, and imps.

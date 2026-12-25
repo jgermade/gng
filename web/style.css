@@ -131,7 +131,49 @@ canvas:focus-visible { outline: none; }
 .keys { display: grid; grid-template-columns: 1fr 1.1fr 1.1fr; align-items: center; gap: .5rem; margin-bottom: .3rem; }
 #menu .keys button { min-height: 1.7em; padding: 0 .3em; background: #221e18d0; border-radius: .3rem; }
 #menu .keys button:focus { background: var(--accent); color: #1a1206; outline: 0; }
+/* The saved games: cards in a row, or two by two where they do not fit. */
+#sheet:has(#saves-page:not([hidden])) { width: min(100%, 66em); }
+#slots { display: grid; grid-template-columns: repeat(var(--cards, 5), minmax(0, min(11.5em, 33vh))); justify-content: center; gap: .8em; padding: .5em; font-size: .85em; }
+.card { display: grid; gap: .35em; align-content: start; padding: .5em; border-radius: .5em; background: #2b2620; transition: translate .12s; }
+/* Under the slot of the last game, or under all if it has none. */
+#slots:has(.continue) { align-items: start; }
+#slots > div { display: grid; gap: .5em; }
+#no-slot { display: grid; justify-content: center; }
+#menu .continue { min-height: 2.1em; padding: 0 1.2em; border-radius: .5em; background: #221e18; box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); font-weight: 800; }
+#menu .continue:focus { outline: 0; background: var(--accent); color: #1a1206; }
+#slots .continue { padding: 0; scroll-margin: .5em; }
+.card.empty { background: #2b262090; }
+.card:focus-within { translate: 0 -.2em; outline: 3px solid var(--ink); background: #3a3329; }
+.picture { position: relative; aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: .25em; overflow: hidden; background: linear-gradient(#3a3142, #14100c); color: var(--dim); }
+.picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tag { position: absolute; top: .3em; left: .3em; padding: 0 .45em; border-radius: .25em; background: #000000b8; color: var(--accent); font-size: .8em; font-weight: 800; }
+#menu .card button { min-width: 0; min-height: 1.9em; padding: 0 .2em; border-radius: .25em; background: #6f6552; font-weight: 800; }
+#menu .card .load, #menu .empty .save { background: #a8480f; }
+#menu .card button:focus { outline: 0; background: var(--accent); color: #1a1206; }
+#menu .card .delete { position: absolute; top: 0; right: 0; width: 1.9em; padding: .3em; border-radius: 0 0 0 .4em; background: #000000b8; }
+#menu .card .delete:focus { background: #e2483a; color: #fff; }
+.delete svg { display: block; width: 100%; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.name { margin: 0; text-align: center; line-height: 1.2; }
+.when { margin: 0; line-height: 1.2; text-align: center; font-size: .8em; color: #c9bfa8; white-space: nowrap; }
+.chips { display: flex; justify-content: center; gap: .35em; }
+.chip { padding: 0 .4em; border-radius: .25em; background: #00000066; font-size: .8em; }
+.chip i { margin-right: .3em; font-style: normal; color: var(--accent); }
+.lives i { color: #f2566a; }
+.do { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .35em; align-self: end; }
+/* The buttons are at the same height, with or without a game. */
+.card { grid-template-rows: auto auto 1fr; }
+.card:not(.empty) { grid-template-rows: none; }
+@media (pointer: coarse) { #menu .card button, #menu .continue { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } .tag { top: auto; bottom: .2em; left: .2em; z-index: 1; pointer-events: none; } }
+@media (max-width: 40rem) {
+  #slots { grid-template-columns: repeat(2, minmax(0, 11.5em)); }
+}
 #menu footer { display: grid; justify-items: center; align-content: end; gap: .3rem; min-height: 4.6em; text-align: center; }
+@media (max-height: 26rem) {
+  #menu { gap: .3rem; padding-top: calc(env(safe-area-inset-top, 0px) + .5rem); }
+  #menu h2 { font-size: 1.6em; }
+  #menu footer { min-height: 0; gap: .1rem; }
+  #slots:has(.continue) { grid-template-columns: repeat(var(--cards), minmax(0, 28vh)); padding: .3em; }
+}
 #note { margin: 0; font-style: italic; font-weight: 500; color: #c9bfa8; }
 #hints { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem 1.4rem; }
 #hints button { min-height: 2.75rem; padding: 0 .3rem; }

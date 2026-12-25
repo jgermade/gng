@@ -21,6 +21,7 @@ mod parade;
 mod physics;
 mod player;
 mod rank;
+mod save;
 mod stage;
 mod stage1;
 mod stage2;
@@ -41,7 +42,7 @@ pub use intro::{Background, View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAM
 pub use magic::Charge;
 pub use map::View as MapView;
 pub use over::{Ranking, Row, View as OverView};
-pub use parade::View as ParadeView;
+pub use parade::{View as ParadeView, GARDEN as GARDEN_CAMERA};
 pub use player::{Armor, Player, Weapon};
 pub use story::{Place as StoryPlace, View as StoryView, CASTLE_CAMERA, WOODS_CAMERA};
 pub use view::WIDEST;
@@ -106,6 +107,9 @@ pub(crate) fn div_round(a: i32, b: i32) -> i32 {
 pub(crate) struct Rng(u32);
 
 impl Rng {
+    pub fn state(&self) -> u32 {
+        self.0
+    }
     pub fn new(seed: u32) -> Self {
         Self(seed.max(1))
     }

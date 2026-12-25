@@ -98,13 +98,24 @@ fn spark(time: u32, add: &mut impl FnMut(i32, i32, u32)) {
     }
 }
 
-fn arthur(time: u32, add: &mut impl FnMut(i32, i32, u32)) {
+/// The steps of the horse repeat after this many frames, and with them all that goes on it.
+const TROT: u32 = 66;
+
+/// The first frame of something that comes from the left at two pixels per frame, if `more` pixels
+/// are seen there.
+fn comes(first: u32, more: i32) -> u32 {
+    first - (more as u32).div_ceil(2).min(TROT)
+}
+
+fn arthur(time: u32, more: i32, add: &mut impl FnMut(i32, i32, u32)) {
     /// Up and down with the steps of the horse, whose frames last this long.
     const SADDLE: [i32; 9] = [0, 1, 2, 0, -1, -2, 0, 1, 2];
     const STEPS: [u32; 8] = [161, 170, 179, 185, 194, 203, 212, 218];
-    if (157..THROWN).contains(&time) {
-        let step = STEPS.iter().filter(|s| time >= **s).count();
-        add(-40 + 2 * (time - RIDE) as i32, 80 + SADDLE[step], 0x6_59E0);
+    let ridden = 2 * (time as i32 - RIDE as i32);
+    let trot = if time < RIDE { time + TROT } else { time };
+    if (comes(157, more)..THROWN).contains(&time) {
+        let step = STEPS.iter().filter(|s| trot >= **s).count();
+        add(-40 + ridden, 80 + SADDLE[step], 0x6_59E0);
     } else if (THROWN..ARTHUR_LANDS).contains(&time) {
         let flight = time - THROWN;
         let turns = [
@@ -125,24 +136,25 @@ fn arthur(time: u32, add: &mut impl FnMut(i32, i32, u32)) {
         add(174, 64, at);
     }
     // His hand, drawn apart.
-    if (154..THROWN).contains(&time) {
-        let at = if matches!(time, 161..=178 | 212..) {
+    if (comes(154, more)..THROWN).contains(&time) {
+        let at = if matches!(trot, 161..=178 | 212..) {
             0x6_5AD0
         } else {
             0x6_5ADE
         };
-        add(-16 + 2 * (time - RIDE) as i32, 88, at);
+        add(-16 + ridden, 88, at);
     }
 }
 
-fn horse(time: u32, add: &mut impl FnMut(i32, i32, u32)) {
+fn horse(time: u32, more: i32, add: &mut impl FnMut(i32, i32, u32)) {
     const START: u32 = 152;
     const HIT: u32 = 220;
     const LANDS: u32 = 264;
-    if (164..HIT).contains(&time) {
+    if (comes(164, more)..HIT).contains(&time) {
         let gallop = [(0x6_4FC8, 9), (0x6_5008, 9), (0x6_5048, 9), (0x6_5088, 6)];
-        let ridden = time - START;
-        add(-56 + 2 * ridden as i32, 80, record(&gallop, ridden % 33));
+        let ridden = time as i32 - START as i32;
+        let step = ridden.rem_euclid(33) as u32;
+        add(-56 + 2 * ridden, 80, record(&gallop, step));
     } else if (HIT..HORSE_GONE).contains(&time) {
         // It turns to dust in the air.
         let dust = [(0x6_50CC, 6), (0x6_50F8, 6), (0x6_5124, 6), (0x6_5150, 6)];
@@ -198,8 +210,9 @@ const GROUND: [(i32, i32, u32); 8] = [
     (48, 48, 0x6_5860),
 ];
 
-/// What the scene shows, or nothing while the screen is black.
-pub fn view(time: u32) -> Option<View> {
+/// What the scene shows, or nothing while the screen is black. `more` pixels are seen at each side
+/// of the original screen: who comes from there comes before.
+pub fn view(time: u32, more: i32) -> Option<View> {
     if !(BEGINS..ENDS).contains(&time) {
         return None;
     }
@@ -216,8 +229,8 @@ pub fn view(time: u32) -> Option<View> {
             })
         };
         bolts(moved, &mut add);
-        arthur(moved, &mut add);
-        horse(moved, &mut add);
+        arthur(moved, more, &mut add);
+        horse(moved, more, &mut add);
         princess(moved, &mut add);
         for (x, y, at) in GROUND {
             add(x, y, at);
@@ -281,7 +294,7 @@ mod tests {
 
     #[test]
     fn the_light_goes_out_and_returns_with_the_demon() {
-        let at = |t| view(t).map(|v| (v.background, v.light));
+        let at = |t| view(t, 0).map(|v| (v.background, v.light));
         use Background::{Demon, Garden, Night};
         assert_eq!(at(BEGINS - 1), None);
         assert_eq!(at(BEGINS), Some((Garden, LIGHT)));

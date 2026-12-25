@@ -2,6 +2,8 @@
 // finger: every option is a real control of the page, and moving around only moves the focus.
 
 import { leftByPlayer } from './fullscreen.js';
+import { AUTO } from './saves.js';
+import { SLOTS, card, continueButton, nearest } from './slots.js';
 import { DEFAULT_KEYS, exchangeKey, keep, settings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,14 +17,15 @@ const keyName = (code) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '').re
 const PICTURE = ['shape', 'wide', 'edges', 'pixels'];
 const WAYS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 /** Buttons of the standard gamepad. */
-const PAD = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, start: 9 };
+const PAD = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, remove: 3, start: 9 };
 // Milliseconds until a direction repeats, and between repetitions.
 const REPEAT_AFTER = 400;
 const REPEAT_EACH = 120;
 
 /**
  * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
- * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()` and `touch`, the editor of the controls on the screen.
+ * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()`,
+ * `saves` with `look(slot)`, `save(slot)`, `load(slot)`, `remove(slot)` and `playing()`, and `touch`, the editor of the controls on the screen.
  */
 export function createMenu(game) {
   const root = document.documentElement;
@@ -34,6 +37,10 @@ export function createMenu(game) {
   // The next key is for this action.
   let waiting = null;
   let message = '';
+  // What waits for a yes.
+  let asked = null;
+  // The saved games were offered before playing: there is nothing to go back to.
+  let offered = false;
 
   for (let volume = 0; volume <= 100; volume += 10) $('volume').add(new Option(`${volume}`));
   for (const row of menu.querySelectorAll('.option')) {
@@ -45,10 +52,67 @@ export function createMenu(game) {
     game.setVolume(settings.volume);
     for (const name of [...PICTURE, 'volume']) $(name).value = settings[name];
     $('fullscreen').value = document.fullscreenElement ? 'on' : '';
+    showValues();
+  }
+
+  function showValues() {
     for (const row of menu.querySelectorAll('.option')) {
       row.querySelector('b').textContent = row.querySelector('select').selectedOptions[0]?.text ?? '';
     }
   }
+
+  function showSlots() {
+    const playing = game.saves.playing();
+    // While somebody plays, the last game is that one. In the title there is nothing to put in the
+    // empty slots, so only the others are seen.
+    const last = playing ? null : game.saves.look(AUTO);
+    const full = SLOTS.filter(game.saves.look);
+    const shown = playing || !(last || full.length) ? SLOTS : full;
+    const places = shown.map((slot) => {
+      const place = document.createElement('div');
+      place.append(card(slot, game.saves.look(slot), playing));
+      if (last?.slot === slot) place.append(continueButton(last));
+      return place;
+    });
+    $('slots').replaceChildren(...places);
+    $('slots').style.setProperty('--cards', shown.length);
+    // A game that was never saved in a slot.
+    $('no-slot').replaceChildren(...(last && !full.includes(last.slot) ? [continueButton(last)] : []));
+  }
+
+  /** Back to the cards, on a button of one of them. */
+  function openSlots(slot, text) {
+    openPage('saves-page', `[data-slot="${slot}"] .do button`);
+    say(text);
+  }
+
+  /** Asks before something is lost. */
+  function ask(slot, question, yes, detail, action) {
+    asked = { slot, action };
+    $('ask-page').dataset.title = question;
+    $('yes').textContent = yes;
+    openPage('ask-page');
+    say(detail);
+  }
+
+  function useSlot(what, slot) {
+    const kept = game.saves.look(slot);
+    const save = () => openSlots(slot, game.saves.save(slot) ? `Saved in slot ${slot}.` : 'There is no game to save now.');
+    if (what === 'load' || what === 'continue') {
+      if (game.saves.load(what === 'load' ? slot : AUTO)) close();
+      else say('This game cannot be loaded.');
+    } else if (what === 'delete') {
+      if (!kept) return;
+      ask(slot, `Delete slot ${slot}?`, 'Delete', 'This cannot be undone.', () => {
+        game.saves.remove(slot);
+        openSlots(slot, 'Deleted.');
+      });
+    } else if (kept) {
+      ask(slot, `Save in slot ${slot}?`, 'Save', `The game of stage ${kept.stage} that is there is lost.`, save);
+    } else save();
+  }
+
+  const slotHere = () => document.activeElement?.closest('.card')?.dataset.slot;
 
   function showKeys() {
     const rows = Object.entries(ACTIONS).map(([action, name]) => {
@@ -80,14 +144,15 @@ export function createMenu(game) {
   }
 
   function showHints() {
-    const [accept_, back_, bar_] = { keys: ['Enter', 'Esc', 'C'], pad: ['A', 'B', 'X'], hand: ['', '', ''] }[used];
+    const [accept_, back_, bar_, remove_] = { keys: ['Enter', 'Esc', 'C', 'Del'], pad: ['A', 'B', 'X', 'Y'], hand: ['', '', '', ''] }[used];
     const hints = [];
     const main = openedPage().id === 'main-page';
     if (waiting) hints.push([back_, 'Cancel', back]);
     else {
       const changes = document.activeElement?.matches('select, .keys button');
       if (used !== 'hand') hints.push([accept_, changes ? 'Change' : 'Choose', accept]);
-      hints.push([back_, main ? 'Play' : 'Back', back]);
+      hints.push([back_, main ? 'Play' : offered && openedPage().id === 'saves-page' ? 'Title screen' : 'Back', back]);
+      if (slotHere() && used !== 'hand' && !document.activeElement.closest('.empty')) hints.push([remove_, 'Delete', () => useSlot('delete', slotHere())]);
       if (openedPage().id === 'picture-page' && !isBar()) hints.push([bar_, 'See the picture', changeBar]);
     }
     $('hints').replaceChildren(...hints.map(([key, what, action]) => {
@@ -110,11 +175,17 @@ export function createMenu(game) {
     message = '';
     root.classList.remove('bar');
     for (const page of menu.querySelectorAll('.page')) page.hidden = page.id !== id;
-    $('menu-title').textContent = $(id).dataset.title;
+    $('menu-title').textContent = offered && id === 'saves-page' ? 'Load game' : $(id).dataset.title;
     if (id === 'controls-page') showKeys();
+    if (id === 'saves-page') {
+      showSlots();
+      from ??= '.do button';
+    }
     $('sheet').scrollTop = 0;
-    (from ? $(id).querySelector(`[data-page="${from}"]`) : places()[0]).focus();
+    ((from && $(id).querySelector(from)) || places()[0]).focus();
     showNote();
+    // The note takes some of the place.
+    document.activeElement.scrollIntoView({ block: 'nearest' });
   }
 
   function open() {
@@ -126,8 +197,19 @@ export function createMenu(game) {
     openPage('main-page');
   }
 
+  /** Before playing, the games that can go on, with the last one chosen. */
+  function offer() {
+    if (![AUTO, ...SLOTS].some(game.saves.look)) return;
+    open();
+    offered = true;
+    openPage('saves-page', game.saves.look(AUTO) ? '.continue' : '.load');
+  }
+
+  function say(text) { message = text; showNote(); }
+
   function close() {
     menu.hidden = true;
+    offered = false;
     root.classList.remove('paused', 'bar');
     waiting = null;
     game.pause(false);
@@ -138,7 +220,9 @@ export function createMenu(game) {
     if (waiting) { waiting = null; showKeys(); showNote(); }
     else if (isBar()) changeBar();
     else if (openedPage().id === 'main-page') close();
-    else openPage('main-page', openedPage().id);
+    else if (offered && openedPage().id === 'saves-page') { game.restart(); close(); }
+    else if (openedPage().id === 'ask-page') openSlots(asked.slot, '');
+    else openPage('main-page', `[data-page="${openedPage().id}"]`);
   }
 
   /** Leaves only the chosen option, at the bottom, to see what it does to the picture. */
@@ -167,6 +251,7 @@ export function createMenu(game) {
     const all = places();
     const at = all.indexOf(now);
     if (at < 0) { all[0].focus(); return; }
+    if (openedPage().id === 'saves-page') { nearest(now, all, x, y)?.focus(); document.activeElement.scrollIntoView({ block: 'nearest' }); return; }
     let next = all[(at + x + y + all.length) % all.length];
     const keys = now.closest('.keys');
     if (x && (!keys || !keys.contains(next))) return;
@@ -207,6 +292,7 @@ export function createMenu(game) {
     else if (event.repeat) return ['Escape', 'Enter', 'Space', 'KeyC', 'KeyP'].includes(event.code);
     else if (event.code === 'Escape') back();
     else if (event.code === 'KeyP') close();
+    else if (event.code === 'Delete' || event.code === 'Backspace') { if (slotHere()) useSlot('delete', slotHere()); }
     else if (event.code === 'KeyC') changeBar();
     else if (event.code === 'Enter' || event.code === 'Space') accept();
     else return false;
@@ -239,6 +325,7 @@ export function createMenu(game) {
     } else if (name === 'accept') accept();
     else if (name === 'back') back();
     else if (name === 'bar') changeBar();
+    else if (name === 'remove') { if (slotHere()) useSlot('delete', slotHere()); }
     else if (name === 'start') close();
     else go(...WAYS[name]);
   }
@@ -276,6 +363,12 @@ export function createMenu(game) {
   }
   $('open-menu').addEventListener('click', open);
   $('resume').addEventListener('click', close);
+  $('saves-page').addEventListener('click', (event) => {
+    const pressed = event.target.closest('[data-do]');
+    if (pressed) useSlot(pressed.dataset.do, pressed.dataset.slot);
+  });
+  $('no').addEventListener('click', back);
+  $('yes').addEventListener('click', () => asked.action());
   $('restart').addEventListener('click', () => { game.restart(); close(); });
   $('edit-touch').hidden = !matchMedia('(pointer: coarse)').matches;
   $('edit-touch').addEventListener('click', () => {
@@ -288,9 +381,10 @@ export function createMenu(game) {
   apply();
 
   return {
+    offer,
     close,
     /** Says something that went wrong. */
-    say(text) { message = text; showNote(); },
+    say,
     /** Reads the gamepads, once per frame. Directions repeat while they are held. */
     watch(now) {
       const pressed = {};

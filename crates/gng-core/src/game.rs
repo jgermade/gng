@@ -15,6 +15,7 @@ use crate::{
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
     rank::{changed, Grade, Rank},
+    save::{Move, Start, Tape},
     stage::{self, Stage},
     stage1,
     stage2::{self, Sand},
@@ -262,6 +263,10 @@ pub struct Game {
     writing: Writing,
     count: Count,
     events: Vec<Event>,
+    /// The current life, to save it.
+    tape: Option<Tape>,
+    /// The stage was just put in place.
+    renewed: bool,
 }
 
 /// Points for the extra life that follows another one.
@@ -343,6 +348,8 @@ impl Game {
             writing: Writing::new(),
             count: Count::default(),
             events: Vec::new(),
+            tape: None,
+            renewed: false,
         };
         game.reset_stage();
         game
@@ -360,7 +367,7 @@ impl Game {
     }
     /// What the opening scene shows now, or nothing if the screen is black.
     pub fn story_view(&self) -> Option<story::View> {
-        story::view(&self.rom, self.time)
+        story::view(&self.rom, self.time, self.margin())
     }
     /// The ranking under the title, when it takes the place of the bonuses.
     pub fn title_ranking(&self) -> Option<Vec<gng_rom::Letter>> {
@@ -376,7 +383,11 @@ impl Game {
         }
     }
     pub fn intro_view(&self) -> Option<intro::View> {
-        intro::view(self.time)
+        intro::view(self.time, self.margin())
+    }
+    /// How much more than the original screen the scenes show at each side.
+    fn margin(&self) -> i32 {
+        (self.width() - SCREEN_W) / 2
     }
     /// What the scenes after the last boss show now, or nothing if the screen is black.
     pub fn parade_view(&self) -> Option<parade::View> {
@@ -433,7 +444,14 @@ impl Game {
     }
     /// Shows more of the stage at the sides, up to [`WIDEST`](crate::WIDEST) pixels.
     pub fn set_width(&mut self, width: i32) {
-        self.view = View::new(width);
+        let view = View::new(width);
+        if view.width() == self.view.width() {
+            return;
+        }
+        if let Some(tape) = &mut self.tape {
+            tape.widen(view.width());
+        }
+        self.view = view;
         self.view.place(self.camera.0, self.scroll_end());
     }
 
@@ -514,6 +532,7 @@ impl Game {
     /// Leaves the current game, whose score counts, and goes back to the title.
     pub fn quit(&mut self) {
         self.best = self.best.max(self.score);
+        self.tape = None;
         self.checkpoint = 0;
         self.select_level(0);
         self.enter(Phase::Title);
@@ -549,6 +568,7 @@ impl Game {
 
     /// Puts everything back in place, keeping score, lives and checkpoint.
     fn reset_stage(&mut self) {
+        self.renewed = true;
         let (x, y) = self.start_position();
         self.player = Player::new(x, y, Armor::Steel, self.player.weapon);
         self.gale = stage1::Gale::Calm;
@@ -670,6 +690,121 @@ impl Game {
     }
 
     pub fn step(&mut self, input: Input) {
+        let input = Input(input.0 & Input::ALL);
+        if let Some(tape) = &mut self.tape {
+            tape.hold(input.0);
+        }
+        self.advance(input);
+        self.record();
+    }
+
+    /// A life that begins is saved from here. Once the game is over there is nothing to save.
+    fn record(&mut self) {
+        let renewed = std::mem::take(&mut self.renewed);
+        match self.phase {
+            Phase::Intro | Phase::Map | Phase::Ready if renewed => {
+                self.tape = Some(Tape::new(self.life()));
+            }
+            Phase::Story | Phase::Title | Phase::Demo => self.tape = None,
+            Phase::GameOver | Phase::Name | Phase::Ranking | Phase::Continue => self.tape = None,
+            _ => {}
+        }
+    }
+
+    /// How a life begins.
+    fn life(&self) -> Start {
+        let weapon = |w: &Weapon| *w == self.player.weapon;
+        Start {
+            phase: match self.phase {
+                Phase::Intro => 0,
+                Phase::Map => 1,
+                _ => 2,
+            },
+            level: self.level_index as u8,
+            checkpoint: self.checkpoint as u8,
+            weapon: Weapon::ALL.iter().position(weapon).unwrap_or(0) as u8,
+            armor: self.player.armor as u8,
+            previous: self.previous.0,
+            acted: self.acted.0,
+            width: self.width(),
+            walked: self.walked,
+            score: self.score,
+            lives: self.lives,
+            next_life: self.next_life,
+            rounds: self.rounds,
+            rng: self.rng.state(),
+            wind: self.wind.state(),
+            rank: self.rank.to_words(),
+        }
+    }
+
+    /// The game as bytes to keep, or nothing if nobody plays.
+    pub fn save(&self) -> Option<Vec<u8>> {
+        self.tape.as_ref().map(Tape::to_bytes)
+    }
+
+    /// Goes on with a saved game, and tells what happens until then. One that another version of
+    /// the rules saved begins the life again. Returns false, and changes nothing, if the bytes are
+    /// not a saved game.
+    pub fn restore(&mut self, bytes: &[u8], mut happens: impl FnMut(&Self, Event)) -> bool {
+        let Some(Tape { start, moves }) = Tape::from_bytes(bytes) else {
+            return false;
+        };
+        let level = usize::from(start.level);
+        let checkpoint = usize::from(start.checkpoint);
+        let places = stage::of_level(level).map_or(1, |s| s.checkpoints.len());
+        let armor = [Armor::None, Armor::Steel, Armor::Gold].get(usize::from(start.armor));
+        let weapon = Weapon::ALL.get(usize::from(start.weapon));
+        let (Some(&armor), Some(&weapon)) = (armor, weapon) else {
+            return false;
+        };
+        if !PLAYABLE_LEVELS.contains(&level) || checkpoint >= places {
+            return false;
+        }
+        self.quit();
+        self.set_width(start.width);
+        self.checkpoint = checkpoint;
+        self.player.weapon = weapon;
+        self.select_level(level);
+        if armor != self.player.armor {
+            self.player.wear(&self.rom, armor);
+        }
+        self.previous = Input(start.previous);
+        self.acted = Input(start.acted);
+        self.walked = start.walked;
+        self.score = start.score;
+        self.lives = start.lives.max(1);
+        self.next_life = start.next_life.max(EXTRA_LIVES[0]);
+        self.rounds = start.rounds;
+        self.finished = false;
+        self.rng = Rng::new(start.rng);
+        self.wind = Rng::new(start.wind);
+        self.rank = Rank::from_words(start.rank);
+        self.enter(match start.phase {
+            0 => Phase::Intro,
+            1 => Phase::Map,
+            _ => Phase::Ready,
+        });
+        self.record();
+        if self.phase == Phase::Ready {
+            happens(self, Event::Appear);
+        }
+        for step in moves {
+            match step {
+                Move::Width(width) => self.set_width(width),
+                Move::Hold(buttons, frames) => {
+                    for _ in 0..frames {
+                        self.step(Input(buttons));
+                        self.events.iter().for_each(|e| happens(self, *e));
+                    }
+                }
+            }
+        }
+        self.events.clear();
+        true
+    }
+
+    fn advance(&mut self, input: Input) {
         self.events.clear();
         let pressed = input.pressed(self.previous);
         self.previous = input;

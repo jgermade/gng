@@ -55,9 +55,18 @@
         <div class="page" id="main-page" data-title="Pause">
           <button class="row" id="resume">Go on playing</button>
           <button class="row" id="restart" data-note="Back to the title. This game is lost.">Start again</button>
+          <button class="row" data-page="saves-page">Saved games</button>
           <button class="row" data-page="picture-page">Picture and sound</button>
           <button class="row" data-page="controls-page">Controls</button>
           <button class="row" data-page="rom-page">ROM set</button>
+        </div>
+        <div class="page" id="saves-page" data-title="Saved games" hidden>
+          <div id="slots"></div>
+          <div id="no-slot"></div>
+        </div>
+        <div class="page" id="ask-page" data-title="" hidden>
+          <button class="row" id="no">Cancel</button>
+          <button class="row" id="yes"></button>
         </div>
         <div class="page" id="picture-page" data-title="Picture and sound" hidden>
           <label class="row option" data-note="The original monitor stretched the picture to 4:3.">

@@ -92,6 +92,13 @@ pub extern "C" fn waits_for_start() -> u32 {
     with(|s| u32::from(s.game.as_ref().is_some_and(waits)))
 }
 
+/// Whether the last game is over, also for who could continue it.
+#[no_mangle]
+pub extern "C" fn nobody_plays() -> u32 {
+    let nobody = |g: &Game| matches!(g.phase(), Phase::Story | Phase::Title | Phase::Demo);
+    with(|s| u32::from(s.game.as_ref().is_some_and(nobody)))
+}
+
 /// Copies the ranking to the buffer of the ZIP file and returns its address. It has
 /// [`ranking_len`] bytes.
 #[no_mangle]
@@ -119,6 +126,67 @@ pub extern "C" fn ranking_load() {
             game.set_ranking(ranking);
         }
     });
+}
+
+/// Copies the current game to the buffer of the ZIP file and returns how many bytes it has, or 0
+/// if nobody plays. [`upload_ptr`] says where they are.
+#[no_mangle]
+pub extern "C" fn save() -> usize {
+    with(|s| {
+        s.upload = s.game.as_ref().and_then(Game::save).unwrap_or_default();
+        s.upload.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn upload_ptr() -> *const u8 {
+    with(|s| s.upload.as_ptr())
+}
+
+/// Goes on with the saved game of the buffer. Returns 0 if it is not one, or else how many sounds
+/// to play, as [`step`]: the song that was heard.
+#[no_mangle]
+pub extern "C" fn restore() -> usize {
+    with(|s| {
+        let saved = std::mem::take(&mut s.upload);
+        let Some(game) = &mut s.game else { return 0 };
+        let mut song = SILENCE;
+        let restored = game.restore(&saved, |game, event| {
+            let sound = sound(event, game.level_index(), None);
+            if sound < FIRST_EFFECT || sound == SILENCE {
+                song = sound;
+            }
+        });
+        s.sounds.clear();
+        if restored {
+            s.sounds.push(song);
+        }
+        s.sounds.len()
+    })
+}
+
+/// Number of the stage, from 1.
+#[no_mangle]
+pub extern "C" fn stage() -> usize {
+    with(|s| s.game.as_ref().and_then(Game::stage_number).unwrap_or(0))
+}
+
+#[no_mangle]
+pub extern "C" fn score() -> u32 {
+    with(|s| s.game.as_ref().map_or(0, |g| g.hud().score))
+}
+
+/// Lives that are left, as the game shows them.
+#[no_mangle]
+pub extern "C" fn lives() -> u32 {
+    with(|s| s.game.as_ref().map_or(0, |g| g.hud().lives))
+}
+
+/// Column of the picture where Arthur is.
+#[no_mangle]
+pub extern "C" fn arthur_at() -> i32 {
+    let column = |g: &Game| g.player().body.px().0 - g.view().0;
+    with(|s| s.game.as_ref().map_or(0, column))
 }
 
 /// Sound numbers of the original game: below 32 are songs, from 32 on effects.

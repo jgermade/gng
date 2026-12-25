@@ -5,10 +5,13 @@ import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
+import { AUTO, leaveSlot, load, look, remove, save } from './saves.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
 const FRAME_MS = 1000 / 60;
+/** Milliseconds between the times that the game is kept while it is played. */
+const SAVE_EACH = 5000;
 const $ = (id) => document.getElementById(id);
 
 const engine = loadEngine('gng.wasm');
@@ -30,12 +33,25 @@ const menu = createMenu({
   waitsForStart: () => game.waitsForStart(),
   pause(on) {
     paused = on;
+    if (on) saveAlone();
     input.release();
     audio?.pause(on);
   },
   restart() {
     game.restart();
     audio?.silence();
+  },
+  saves: {
+    look,
+    remove,
+    playing: () => game.save() !== null,
+    save(slot) {
+      const done = save(game, slot, picture.small());
+      // It comes from this slot now.
+      if (done) saveAlone();
+      return done;
+    },
+    load: (slot) => goOn(load(game, slot)),
   },
   applyPicture: picture.apply,
   setVolume(percent) { audio?.setVolume(percent); },
@@ -45,9 +61,27 @@ const menu = createMenu({
 
 followOrientation(() => game !== null);
 
+/** Keeps the game that is played. The last one stays until there is another. */
+function saveAlone() { save(game, AUTO); }
+
+/** After a saved game is loaded, with its sounds. Returns whether there was one. */
+function goOn(sounds) {
+  if (!sounds) return false;
+  audio?.silence();
+  audio?.play(sounds);
+  // It was saved with the width of its window.
+  picture.apply();
+  saveAlone();
+  return true;
+}
+
+// The last chance before the page is closed, also in phones.
+addEventListener('pagehide', () => { if (game) saveAlone(); });
+
 function run() {
   let last = performance.now();
   let pending = 0;
+  let saved = last;
   const tick = (now) => {
     requestAnimationFrame(tick);
     menu.watch(now);
@@ -66,6 +100,11 @@ function run() {
     if (stepped) {
       $('start').hidden = !game.waitsForStart();
       picture.draw();
+      if (game.nobodyPlays()) leaveSlot();
+      if (now - saved >= SAVE_EACH) {
+        saved = now;
+        saveAlone();
+      }
       const best = game.ranking();
       if (String(best) !== ranking) {
         ranking = String(best);
@@ -87,6 +126,7 @@ async function start(bytes) {
     // Every set that is accepted has the same sound.
     audio?.silence();
     menu.close();
+    menu.offer();
     return;
   }
   audio = await createAudio(loaded.module, bytes).catch(() => null);
@@ -98,6 +138,7 @@ async function start(bytes) {
   touch.apply();
   $('screen').focus();
   run();
+  menu.offer();
 }
 
 async function pick(file) {

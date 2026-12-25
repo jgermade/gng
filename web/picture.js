@@ -33,10 +33,23 @@ export function createPicture(canvas) {
     draw();
   }
 
+  /** A small picture of the game around Arthur, as an address. */
+  function small() {
+    /** Lines between the time and the weapon. */
+    const [top, tall] = [40, 152];
+    const [across, down] = settings.shape.split('/').map(Number);
+    const wide = tall * (16 / 9) * (WIDTH / HEIGHT) / (across / down);
+    const left = Math.min(Math.max(game.arthurAt() - wide / 2, 0), canvas.width - wide);
+    const copy = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+    copy.getContext('2d').drawImage(canvas, left, top, wide, tall, 0, 0, copy.width, copy.height);
+    return copy.toDataURL('image/jpeg', 0.85);
+  }
+
   addEventListener('resize', apply);
   return {
     apply,
     draw,
+    small,
     /** Also after another ROM is loaded. */
     show(loaded) { game = loaded; apply(); },
   };

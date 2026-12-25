@@ -31,6 +31,19 @@ impl Rank {
         }
     }
 
+    /// All of it, to save the game.
+    pub fn to_words(self) -> [u32; 3] {
+        [self.value, self.wait, self.began.map_or(0, |b| b + 1)]
+    }
+
+    pub fn from_words([value, wait, began]: [u32; 3]) -> Self {
+        Self {
+            value: value.min(MOST),
+            wait: wait.max(1),
+            began: began.checked_sub(1).map(|b| b.min(MOST)),
+        }
+    }
+
     pub fn value(self) -> u32 {
         self.value
     }

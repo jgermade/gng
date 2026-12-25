@@ -10,7 +10,7 @@ mod shielder;
 use crate::{actors::World, Sprite};
 use cloud::Cloud;
 use fly::Fly;
-use gng_rom::sprite::Bounds;
+use gng_rom::{sprite::Bounds, Rom};
 use lion::Lion;
 use lucifer::Lucifer;
 use shell::Shell;
@@ -23,19 +23,19 @@ pub enum Boss {
     Shielder(Shielder),
     Lion(Lion),
     Cloud(Cloud),
-    Shell(Shell),
+    Shell(Box<Shell>),
     Fly(Fly),
     Lucifer(Box<Lucifer>),
 }
 
 impl Boss {
     /// The one that guards a level, if it is implemented.
-    pub fn of_level(index: usize) -> Option<Self> {
+    pub fn of_level(rom: &Rom, index: usize) -> Option<Self> {
         match index {
             0 => Some(Self::Shielder(Shielder::new())),
             1 => Some(Self::Lion(Lion::new())),
             3 => Some(Self::Cloud(Cloud::new())),
-            crate::stage4::LEVEL => Some(Self::Shell(Shell::new())),
+            crate::stage4::LEVEL => Some(Self::Shell(Box::new(Shell::new(rom)))),
             crate::stage5::LEVEL => Some(Self::Fly(Fly::new())),
             crate::stage6::LEVEL => Some(Self::Lucifer(Box::new(Lucifer::new()))),
             _ => None,

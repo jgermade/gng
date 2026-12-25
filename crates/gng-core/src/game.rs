@@ -542,7 +542,7 @@ impl Game {
             _ => Default::default(),
         };
         self.bridge = None;
-        self.boss = Boss::of_level(self.level_index);
+        self.boss = Boss::of_level(&self.rom, self.level_index);
         self.enters = self.level_index == stage6::LEVEL;
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
@@ -1772,6 +1772,10 @@ impl Game {
             a.step(&mut world);
         }
         if let Some(boss) = &mut self.boss {
+            if let Boss::Shell(shell) = boss {
+                let louse = |a: &&(Actor, Option<usize>)| a.0.kind == Kind::Louse;
+                shell.lice = self.actors.iter().filter(louse).count();
+            }
             boss.step(&mut world);
             if let Some(shell) = boss.shell() {
                 self.score += shell.points();

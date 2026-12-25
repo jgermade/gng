@@ -43,7 +43,7 @@ const DEGREE: u32 = 3;
 const DEGREES: u32 = 7;
 
 /// Chance of each scene, chosen by a search so that who gives the name is where the original has it.
-pub const SEEDS: [u32; SCENES as usize] = [42, 30, 1, 13, 115, 1, 273, 1, 33345, 16, 3, 1, 1];
+pub const SEEDS: [u32; SCENES as usize] = [42, 30, 1, 13, 115, 1, 273, 1, 33345, 17, 3, 1, 1];
 
 pub struct Start {
     pub at: (i32, i32),

@@ -49,10 +49,10 @@ pub const CAMERA_OVER: i32 = 16;
 /// How far below Arthur the camera looks.
 pub const CAMERA_OFFSET: i32 = 82;
 
-/// Where Arthur wakes the boss up, and the part of the room that it uses.
+/// Where Arthur wakes the boss up, and how far it goes from the corner of the screen.
 pub const BOSS_TRIGGER: i32 = 3268;
 pub const ARENA: (std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>) =
-    (3190..=3620, 1656..=1790);
+    (-23..=407, 50..=258);
 /// Height of the center of the swarm over the ground of that room.
 pub const SWARM_HEIGHT: i32 = 1598;
 

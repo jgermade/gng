@@ -378,3 +378,43 @@ fn an_imp_waits_after_its_dive_and_goes_away_down() {
     }
     panic!("no imp has dived");
 }
+
+#[test]
+fn the_fly_stays_in_the_screen_and_comes_back_at_the_other_side_of_arthur() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(3420, 1620);
+    let mut last: Option<(i32, i32)> = None;
+    let (mut gone, mut flights) = (0, 0);
+    for _ in 0..6000 {
+        g.protect(9);
+        g.step(Input(0));
+        let head = |s: &gng_core::Sprite| matches!(s.image, Image::Table(0x4_C052, _));
+        let Some(head) = g.sprites().into_iter().find(head) else {
+            gone += 1;
+            continue;
+        };
+        let (at, camera) = ((head.x, head.y), g.camera());
+        assert!(
+            (-26..=410).contains(&(at.0 - camera.0)),
+            "{at:?} {camera:?}"
+        );
+        assert!((47..=261).contains(&(at.1 - camera.1)), "{at:?} {camera:?}");
+        let x = g.player().body.px().0;
+        match last {
+            // The gray pictures flicker.
+            Some(last) if gone > 20 => {
+                flights += 1;
+                assert_ne!(last.0 < x, at.0 < x, "{last:?} {at:?} {x}");
+            }
+            // It goes at the same speed to all sides.
+            Some(last) if gone == 0 => {
+                let far = (at.0 - last.0).abs().max((at.1 - last.1).abs());
+                assert!(far <= 2, "{last:?} {at:?}");
+            }
+            _ => {}
+        }
+        (last, gone) = (Some(at), 0);
+    }
+    assert!(flights >= 8, "{flights}");
+}

@@ -93,8 +93,13 @@ const PALE: u32 = 5;
 const WAKES: u32 = 10;
 /// Speed along an axis and in diagonal.
 const SPEED: (i32, i32) = (460, 312);
-/// Frames of a flight, and those of its longest part.
-const FLIGHT: (u32, u32) = (95, 110);
+/// It goes on in a direction for one, two or three times these frames, and the first time for two.
+const LEG: u32 = 30;
+/// Frames of a flight, besides from none to three of those parts.
+const FLIGHT: u32 = 100;
+/// Where it goes to appear again: how far from Arthur, and how much higher.
+const FAR: (i32, i32) = (75, 142);
+const HIGHER: [i32; 4] = [30, 47, 90, 90];
 /// Frames of its death.
 const DIES: u32 = 33;
 
@@ -203,26 +208,29 @@ impl Fly {
         }
     }
 
-    /// Chooses a direction for the next part of its flight. It never leaves the room.
-    fn turn(&mut self, w: &mut World) {
+    /// Whether it touches an edge of the screen and would go out in this direction.
+    fn blocked(&self, w: &World, (dx, dy): (i32, i32)) -> bool {
         let (x, y) = self.body.px();
-        self.leg = 30 + w.rng.below(50);
-        let room =
-            |v: i32, range: &std::ops::RangeInclusive<i32>, d: i32| range.contains(&(v + d * 40));
-        for _ in 0..8 {
-            let (dx, dy) = (w.rng.below(3) as i32 - 1, w.rng.below(3) as i32 - 1);
-            if (dx, dy) == (0, 0) || !room(x, &ARENA.0, dx) || !room(y, &ARENA.1, dy) {
-                continue;
-            }
-            let speed = if dx != 0 && dy != 0 {
-                SPEED.1 + w.grade.word(0x4_BD04 + 4, 32)
-            } else {
-                SPEED.0 + w.grade.word(0x4_BD04 + 2, 32)
-            };
-            (self.body.vx, self.body.vy) = (dx * speed, dy * speed);
-            return;
-        }
-        (self.body.vx, self.body.vy) = (0, 0);
+        let past = |v: i32, d: i32, range: &std::ops::RangeInclusive<i32>| {
+            d < 0 && v <= *range.start() || d > 0 && v >= *range.end()
+        };
+        past(x - w.camera.0, dx, &ARENA.0) || past(y - w.camera.1, dy, &ARENA.1)
+    }
+
+    /// Chooses one of the eight directions for the next part of its flight, wherever Arthur is, but
+    /// not towards an edge that it touches.
+    fn turn(&mut self, w: &mut World) {
+        let ways: Vec<_> = (0..9)
+            .map(|i| (i % 3 - 1, i / 3 - 1))
+            .filter(|&way| way != (0, 0) && !self.blocked(w, way))
+            .collect();
+        let (dx, dy) = ways[w.rng.below(ways.len() as u32) as usize];
+        let speed = if dx != 0 && dy != 0 {
+            SPEED.1 + w.grade.word(0x4_BD04 + 4, 32)
+        } else {
+            SPEED.0 + w.grade.word(0x4_BD04 + 2, 32)
+        };
+        (self.body.vx, self.body.vy) = (dx * speed, dy * speed);
     }
 
     pub fn step(&mut self, w: &mut World) {
@@ -247,14 +255,16 @@ impl Fly {
             State::Appears => {
                 if self.time >= GRAY + PALE {
                     self.leg = 0;
-                    let shortest = changed(FLIGHT.0, w.grade.word(0x4_B566, 8));
-                    self.enter(State::Flies(shortest + w.rng.below(FLIGHT.1)));
+                    let shortest = changed(FLIGHT, w.grade.word(0x4_B566, 8));
+                    self.enter(State::Flies(shortest + LEG * w.rng.below(4)));
                 }
             }
             State::Flies(length) => {
                 if self.time > WAKES {
-                    if self.leg == 0 {
+                    let begins = self.time == WAKES + 1;
+                    if self.leg == 0 || self.blocked(w, (self.body.vx, self.body.vy)) {
                         self.turn(w);
+                        self.leg = LEG * if begins { 2 } else { 1 + w.rng.below(3) };
                     }
                     self.leg -= 1;
                     self.body.advance();
@@ -273,13 +283,18 @@ impl Fly {
             State::Dissolves => {
                 if self.time >= GRAY {
                     self.from = self.body.px();
-                    // Near Arthur, at the side where there is more room.
-                    let far = 90 + w.rng.below(110) as i32;
-                    let middle = (ARENA.0.start() + ARENA.0.end()) / 2;
-                    let side = if w.target.0 > middle { -1 } else { 1 };
-                    let side = if w.rng.below(3) == 0 { -side } else { side };
-                    let x = (w.target.0 + side * far).clamp(*ARENA.0.start(), *ARENA.0.end());
-                    self.body = Body::at(x, 1716 + w.rng.below(44) as i32);
+                    // The other side of Arthur, if there is room.
+                    let was_left = self.from.0 < w.target.0;
+                    let far = FAR.0 + w.rng.below(FAR.1 as u32) as i32;
+                    let x = w.target.0 + if was_left { far } else { -far };
+                    let y = w.target.1 + HIGHER[w.rng.below(4) as usize];
+                    let within = |v: i32, corner: i32, range: &std::ops::RangeInclusive<i32>| {
+                        v.clamp(corner + range.start(), corner + range.end())
+                    };
+                    self.body = Body::at(
+                        within(x, w.camera.0, &ARENA.0),
+                        within(y, w.camera.1, &ARENA.1),
+                    );
                     self.enter(State::Swarms);
                 }
             }

@@ -469,10 +469,10 @@ impl Actor {
                     && self.age.is_multiple_of(CHOICE.0)
                     && w.rng.below(CHOICE.1) == 0
                 {
-                    self.enter(match w.rng.below(5) {
+                    self.enter(match w.rng.below(4) {
                         0 => gremlin::LEAVES,
-                        1 | 2 => gremlin::SWINGS,
-                        _ => gremlin::DIVES,
+                        1 => gremlin::DIVES,
+                        _ => gremlin::SWINGS,
                     });
                 }
             }

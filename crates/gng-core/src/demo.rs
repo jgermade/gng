@@ -27,7 +27,7 @@ const GAMES: [Demo; 4] = [
     Demo::new(0, 0, 192, 87, 490),
     Demo::new(0, 1, 2944, 91, 1103),
     Demo::new(1, 0, 192, 91, 102_338),
-    Demo::new(3, 0, 192, 87, 199),
+    Demo::new(3, 0, 192, 87, 100),
 ];
 pub const COUNT: usize = GAMES.len();
 

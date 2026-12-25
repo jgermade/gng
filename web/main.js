@@ -1,0 +1,127 @@
+import { loadEngine, WIDTH, HEIGHT } from './engine.js';
+import { createAudio } from './audio.js';
+import { followOrientation } from './fullscreen.js';
+import { createInput } from './input.js';
+import { createMenu } from './menu.js';
+import { keepRanking, keptRanking, settings } from './settings.js';
+import { createTouchEditor } from './touch-editor.js';
+import { forget, recall, remember } from './store.js';
+
+const FRAME_MS = 1000 / 60;
+const $ = (id) => document.getElementById(id);
+
+const engine = loadEngine('gng.wasm');
+// Before the input, to take the fingers while the controls are moved.
+const touch = createTouchEditor();
+const input = createInput($('touch'));
+const context = $('screen').getContext('2d');
+const image = new ImageData(WIDTH, HEIGHT);
+/** The engine, once it has a ROM. */
+let game = null;
+let paused = false;
+/** The best scores as they were kept, to know when they change. */
+let ranking = '';
+// Stays null where audio is not available: the game works without it.
+let audio = null;
+
+const menu = createMenu({
+  touch,
+  started: () => game !== null,
+  waitsForStart: () => game.waitsForStart(),
+  pause(on) {
+    paused = on;
+    input.release();
+    audio?.pause(on);
+  },
+  restart() {
+    game.restart();
+    audio?.silence();
+  },
+  setVolume(percent) { audio?.setVolume(percent); },
+  chooseRom() { $('rom').click(); },
+  async forgetRom() { await forget(); location.reload(); },
+});
+
+followOrientation(() => game !== null);
+
+function run() {
+  let last = performance.now();
+  let pending = 0;
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    menu.watch(now);
+    // After a long stall (hidden tab) continue from here instead of catching up.
+    pending = Math.min(pending + now - last, 4 * FRAME_MS);
+    last = now;
+    if (paused) { pending = 0; return; }
+    let stepped = false;
+    // Half a millisecond of slack keeps 60 Hz screens at exactly one step per refresh.
+    while (pending >= FRAME_MS - 0.5) {
+      const sounds = game.step(input.read());
+      audio?.play(sounds);
+      pending -= FRAME_MS;
+      stepped = true;
+    }
+    if (stepped) {
+      $('start').hidden = !game.waitsForStart();
+      game.draw(image);
+      context.putImageData(image, 0, 0);
+      const best = game.ranking();
+      if (String(best) !== ranking) {
+        ranking = String(best);
+        keepRanking(best);
+      }
+    }
+  };
+  requestAnimationFrame(tick);
+}
+
+async function start(bytes) {
+  const loaded = await engine;
+  loaded.load(bytes);
+  const kept = keptRanking();
+  if (kept) loaded.setRanking(kept);
+  ranking = String(loaded.ranking());
+  if (game) {
+    // Every set that is accepted has the same sound.
+    audio?.silence();
+    menu.close();
+    return;
+  }
+  audio = await createAudio(loaded.module, bytes).catch(() => null);
+  audio?.setVolume(settings.volume);
+  game = loaded;
+  $('loader').hidden = true;
+  $('game').hidden = false;
+  $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
+  touch.apply();
+  $('screen').focus();
+  run();
+}
+
+async function pick(file) {
+  if (!file) return;
+  const say = game ? menu.say : (text) => { $('status').textContent = text; };
+  say('Reading the ROM…');
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await start(bytes);
+    remember(bytes);
+  } catch (error) {
+    say(error.message);
+  }
+}
+
+$('rom').addEventListener('change', (e) => { pick(e.target.files[0]); e.target.value = ''; });
+addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => document.body.classList.remove('dragging'));
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  if (!game) pick(e.dataTransfer.files[0]);
+});
+
+const saved = await recall();
+if (saved) {
+  start(saved).catch((error) => { forget(); $('status').textContent = error.message; });
+}

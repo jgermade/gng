@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/gng-audio", "crates/gng-rom", "crates/gng-core", "crates/gng-render", "crates/gng-web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+gng-audio = { path = "crates/gng-audio" }
+gng-rom = { path = "crates/gng-rom" }
+gng-core = { path = "crates/gng-core" }
+gng-render = { path = "crates/gng-render" }
+miniz_oxide = "0.8"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Decoding megabytes of tiles in debug builds is painfully slow otherwise.
+[profile.dev]
+opt-level = 1

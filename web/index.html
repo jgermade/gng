@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- iPhones have no full screen for pages, but they do for the ones in the home screen. -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Ghouls'n Ghosts, new engine</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <section id="loader">
+      <h1>Ghouls'n Ghosts, new engine</h1>
+      <p>This engine contains no game data. Load the <code>ghouls</code> ROM set, a ZIP file that you
+        own, and it takes graphics and maps from it. The file never leaves this device.</p>
+      <label class="button" for="rom">Choose ROM file</label>
+      <input id="rom" type="file" accept=".zip,application/zip">
+      <p>You can also drop the file anywhere on this page.</p>
+      <p class="for-keys">Arrows move, X throws, Z or Space jumps and Enter starts. With the gold
+        armor, hold and release the throw button for magic. Escape opens the menu, where the keys
+        can be changed. A gamepad works too.</p>
+      <p id="status" role="status"></p>
+    </section>
+    <section id="game" hidden>
+      <canvas id="screen" width="384" height="224" tabindex="0" aria-label="Game screen"></canvas>
+      <button id="open-menu" aria-label="Pause and open the menu">☰</button>
+      <div id="touch" hidden>
+        <!-- The last sign makes the arrows letters and not emoji. -->
+        <div class="pad">
+          <button data-button="up" aria-label="Up">▲&#xFE0E;</button>
+          <button data-button="left" aria-label="Left">◀&#xFE0E;</button>
+          <button data-button="right" aria-label="Right">▶&#xFE0E;</button>
+          <button data-button="down" aria-label="Down">▼&#xFE0E;</button>
+        </div>
+        <button id="start" data-button="start" hidden>Start</button>
+        <div class="actions">
+          <button data-button="fire">Throw</button>
+          <button data-button="jump">Jump</button>
+        </div>
+      </div>
+      <div id="touch-editor" role="dialog" aria-label="Size and place of the buttons" hidden>
+        <p>Drag each control. The last one takes this size:</p>
+        <input id="touch-size" type="range" min="60" max="180" step="5" value="100" aria-label="Size">
+        <button id="touch-usual">Default</button>
+        <button id="touch-done">Done</button>
+      </div>
+    </section>
+    <section id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>
+      <h2 id="menu-title"></h2>
+      <div id="sheet">
+        <div class="page" id="main-page" data-title="Pause">
+          <button class="row" id="resume">Go on playing</button>
+          <button class="row" id="restart" data-note="Back to the title. This game is lost.">Start again</button>
+          <button class="row" data-page="picture-page">Picture and sound</button>
+          <button class="row" data-page="controls-page">Controls</button>
+          <button class="row" data-page="rom-page">ROM set</button>
+        </div>
+        <div class="page" id="picture-page" data-title="Picture and sound" hidden>
+          <label class="row option" data-note="The original monitor stretched the picture to 4:3.">
+            <span>Shape</span>
+            <select id="shape"><option value="4 / 3">4:3</option><option value="12 / 7">Square pixels</option></select>
+          </label>
+          <label class="row option" data-note="How the pixels grow to fill the window.">
+            <span>Pixels</span>
+            <select id="pixels"><option value="pixelated">Sharp</option><option value="auto">Soft</option></select>
+          </label>
+          <label class="row option" id="fullscreen-row">
+            <span>Full screen</span>
+            <select id="fullscreen"><option value="">Off</option><option value="on">On</option></select>
+          </label>
+          <label class="row option">
+            <span>Volume</span>
+            <select id="volume"></select>
+          </label>
+        </div>
+        <div class="page" id="controls-page" data-title="Controls" hidden>
+          <button class="row" id="edit-touch" data-note="Drag them where you want, and choose their size." hidden>Size and place of the buttons</button>
+          <div id="controls"></div>
+          <button class="row" id="reset-keys">Default keys</button>
+        </div>
+        <div class="page" id="rom-page" data-title="ROM set" hidden>
+          <button class="row" id="change-rom" data-note="The ZIP file of the ghouls set.">Choose another file</button>
+          <button class="row" id="forget-rom" data-note="You will have to choose it again to play.">Remove it from this browser</button>
+        </div>
+      </div>
+      <footer>
+        <p id="note" role="status"></p>
+        <div id="hints"></div>
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

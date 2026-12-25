@@ -1,0 +1,17 @@
+[package]
+name = "gng-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gng-audio.workspace = true
+gng-rom.workspace = true
+gng-core.workspace = true
+gng-render.workspace = true
+
+[lints]
+workspace = true

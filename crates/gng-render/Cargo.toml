@@ -1,0 +1,13 @@
+[package]
+name = "gng-render"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+
+[dependencies]
+gng-rom.workspace = true
+gng-core.workspace = true
+
+[lints]
+workspace = true

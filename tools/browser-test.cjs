@@ -53,7 +53,7 @@ async function testPhone(browser, url, errors) {
     await page.waitForFunction((on) => matchMedia('(orientation: landscape)').matches === on, sideways);
   };
 
-  await page.tap('#touch [data-button="start"]');
+  await page.tap('#start');
   await page.waitForTimeout(300);
   assert(!await isFull(), 'upright it is a page as any other');
   await shot('phone-upright');
@@ -66,17 +66,18 @@ async function testPhone(browser, url, errors) {
   await touch('touchMove', { x: far.x, y: far.y - 60 });
   await holds('jump', 'the thumb slides to the other one');
   await touch('touchEnd');
-  await touch('touchStart', { x: low.x - 60, y: low.y - 100 });
+  await touch('touchStart', { x: low.x - 70, y: low.y - 95 });
   await holds('left up', 'out of the pad, at its side');
   await touch('touchEnd');
   await holds('');
 
   await turn(true);
   await page.waitForTimeout(200);
-  await page.tap('#touch [data-button="start"]');
+  await page.tap('[data-button="fire"]');
   await page.waitForFunction(() => document.fullscreenElement !== null, null, { timeout: 3000 });
   await page.waitForTimeout(300);
   await shot('phone-sideways');
+  await page.waitForSelector('#start', { state: 'hidden' });
 
   const pad = await center('.pad');
   const jump = await center('[data-button="jump"]');

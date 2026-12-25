@@ -56,26 +56,35 @@ canvas:focus-visible { outline: none; }
 }
 
 #touch {
-  --key: 3.6rem;
-  width: 100%; display: flex; justify-content: space-between; align-items: center;
-  padding: 0 calc(env(safe-area-inset-right, 0px) + .75rem) 0 calc(env(safe-area-inset-left, 0px) + .75rem);
-  pointer-events: none; touch-action: none; -webkit-touch-callout: none;
+  --button: min(21vw, 6.4rem);
+  --low: 14vh;
+  display: flex; justify-content: space-between; align-items: end;
+  padding: 0 calc(env(safe-area-inset-right, 0px) + 3vw) calc(env(safe-area-inset-bottom, 0px) + var(--low)) calc(env(safe-area-inset-left, 0px) + 3vw);
+  touch-action: none; -webkit-touch-callout: none;
 }
-#touch > div { pointer-events: auto; touch-action: none; }
-#touch button { width: var(--key); height: var(--key); padding: 0; touch-action: none; }
-#touch .held { background: var(--accent); color: #1a1206; }
-.pad { display: grid; grid-template-columns: repeat(3, var(--key)); grid-template-rows: repeat(3, var(--key)); }
-.pad [data-button="up"] { grid-area: 1 / 2; border-bottom: 0; border-radius: 12px 12px 0 0; }
-.pad [data-button="left"] { grid-area: 2 / 1; border-right: 0; border-radius: 12px 0 0 12px; }
-.pad [data-button="right"] { grid-area: 2 / 3; border-left: 0; border-radius: 0 12px 12px 0; }
-.pad [data-button="down"] { grid-area: 3 / 2; border-top: 0; border-radius: 0 0 12px 12px; }
-.pad::before { content: ""; grid-area: 2 / 2; background: #221e18; }
-/* The thumb goes from one to the other: jump is lower and further. */
-.actions { display: grid; grid-template-columns: repeat(2, calc(var(--key) * 1.35)); gap: .6rem; justify-items: center; }
-#touch .actions button { width: calc(var(--key) * 1.35); height: calc(var(--key) * 1.35); border-radius: 50%; }
-#touch .actions [data-button="fire"] { grid-area: 2 / 1; margin-top: 1.2rem; }
-#touch .actions [data-button="jump"] { grid-area: 2 / 2; }
-#touch .actions [data-button="start"] { grid-area: 1 / 1 / 2 / 3; height: 2.5rem; border-radius: 1.25rem; }
+#touch button { padding: 0; border: 0; touch-action: none; }
+/* A cross on a round base. Diagonals light two arms. */
+.pad {
+  width: calc(var(--button) * 2.1); aspect-ratio: 1; border-radius: 50%; background: #e8e2d41c;
+  display: grid; grid-template: repeat(3, 30%) / repeat(3, 30%); place-content: center;
+}
+.pad button, .pad::before { background: #6f6552c0; font-size: 1.3rem; line-height: 1; }
+.pad [data-button="up"] { grid-area: 1 / 2; border-radius: .6rem .6rem 0 0; }
+.pad [data-button="left"] { grid-area: 2 / 1; border-radius: .6rem 0 0 .6rem; }
+.pad [data-button="right"] { grid-area: 2 / 3; border-radius: 0 .6rem .6rem 0; }
+.pad [data-button="down"] { grid-area: 3 / 2; border-radius: 0 0 .6rem .6rem; }
+.pad::before { content: ""; grid-area: 2 / 2; }
+/* In a diagonal, as the thumb turns. */
+.actions { display: flex; gap: .5rem; align-items: end; }
+.actions button { width: var(--button); height: var(--button); border-radius: 50%; font-weight: 800; }
+.actions [data-button="fire"] { background: #c8452fb0; }
+.actions [data-button="jump"] { background: #3f78c8b0; margin-bottom: calc(var(--button) * .65); }
+#touch .held, #touch #start { background: var(--accent); color: #1a1206; }
+/* Only seen when the game waits for it. */
+#start {
+  position: absolute; left: 50%; translate: -50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 3vh);
+  min-width: 7rem; min-height: 2.75rem; border-radius: 2rem; font-weight: 800; pointer-events: auto;
+}
 
 /* The menu, over the game: the picture stays behind, without its details. */
 .paused canvas { filter: blur(7px) brightness(.35); }
@@ -122,24 +131,14 @@ canvas:focus-visible { outline: none; }
 
 @media (pointer: coarse) {
   .for-keys { display: none; }
-  #game { align-content: start; gap: 1.5rem; padding-top: calc(env(safe-area-inset-top, 0px) + 3.75rem); }
 }
-/* Upright there is place under the picture: large controls, low, where the thumbs rest. Start is
-   apart, to not press it by mistake. */
+/* Upright the controls have all the place under the picture, and are low, where the thumbs rest. */
 @media (pointer: coarse) and (orientation: portrait) {
-  #game { min-height: 100dvh; grid-template-rows: auto 1fr; }
-  #touch {
-    --key: min(15.5vw, 11dvh, 5.5rem);
-    position: relative; align-self: stretch; align-items: end; pointer-events: auto;
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(1rem, 9dvh, 6rem));
-  }
-  #touch .actions { gap: .5rem; }
-  #touch .actions [data-button="fire"] { margin-top: calc(var(--key) * .9); }
-  #touch .actions [data-button="jump"] { margin-bottom: calc(var(--key) * .9); }
-  #touch .actions [data-button="start"] { position: absolute; top: 0; left: 50%; translate: -50%; width: 6rem; }
+  #game { grid-template-rows: auto 1fr; padding-top: calc(env(safe-area-inset-top, 0px) + 3.75rem); }
+  #touch { width: 100%; align-self: stretch; }
 }
+/* Sideways they are at the sides of the picture, and over it where there is no place. */
 @media (pointer: coarse) and (orientation: landscape) {
-  #game { align-content: center; padding-top: 0; }
-  /* At the sides of the picture, and over it where there is no place. */
-  #touch { --key: clamp(2.7rem, 14dvh, 3.6rem); position: fixed; inset: auto 0 calc(env(safe-area-inset-bottom, 0px) + 1rem); align-items: end; opacity: .7; }
+  #touch { --button: min(21vh, 11vw, 5.6rem); --low: 7vh; position: fixed; inset: auto 0 0; pointer-events: none; }
+  #touch > div { pointer-events: auto; }
 }

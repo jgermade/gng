@@ -59,6 +59,7 @@ function run() {
       stepped = true;
     }
     if (stepped) {
+      $('start').hidden = !game.waitsForStart();
       game.draw(image);
       context.putImageData(image, 0, 0);
       const best = game.ranking();

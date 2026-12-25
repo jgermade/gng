@@ -29,16 +29,17 @@
       <canvas id="screen" width="384" height="224" tabindex="0" aria-label="Game screen"></canvas>
       <button id="open-menu" aria-label="Pause and open the menu">☰</button>
       <div id="touch" hidden>
+        <!-- The last sign makes the arrows letters and not emoji. -->
         <div class="pad">
-          <button data-button="up" aria-label="Up">▲</button>
-          <button data-button="left" aria-label="Left">◀</button>
-          <button data-button="right" aria-label="Right">▶</button>
-          <button data-button="down" aria-label="Down">▼</button>
+          <button data-button="up" aria-label="Up">▲&#xFE0E;</button>
+          <button data-button="left" aria-label="Left">◀&#xFE0E;</button>
+          <button data-button="right" aria-label="Right">▶&#xFE0E;</button>
+          <button data-button="down" aria-label="Down">▼&#xFE0E;</button>
         </div>
+        <button id="start" data-button="start" hidden>Start</button>
         <div class="actions">
           <button data-button="fire">Throw</button>
           <button data-button="jump">Jump</button>
-          <button data-button="start">Start</button>
         </div>
       </div>
     </section>

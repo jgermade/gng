@@ -57,6 +57,19 @@ async function testPhone(browser, url, errors) {
   await page.waitForTimeout(300);
   assert(!await isFull(), 'upright it is a page as any other');
   await shot('phone-upright');
+  // The controls are low, and a thumb that misses a button still works the nearest one.
+  const low = await center('.pad');
+  assert(low.y > 844 * 0.7, `the pad is where the thumb is (${low.y})`);
+  const [fire, far] = [await center('[data-button="fire"]'), await center('[data-button="jump"]')];
+  await touch('touchStart', { x: fire.x, y: fire.y + 60 });
+  await holds('fire', 'under the button');
+  await touch('touchMove', { x: far.x, y: far.y - 60 });
+  await holds('jump', 'the thumb slides to the other one');
+  await touch('touchEnd');
+  await touch('touchStart', { x: low.x - 60, y: low.y - 100 });
+  await holds('left up', 'out of the pad, at its side');
+  await touch('touchEnd');
+  await holds('');
 
   await turn(true);
   await page.waitForTimeout(200);

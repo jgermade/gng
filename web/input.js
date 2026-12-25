@@ -44,13 +44,28 @@ export function createInput(touchPanel) {
     if (Math.abs(y) > far * DIAGONAL) names.push(y > 0 ? 'down' : 'up');
     return names;
   };
-  const track = (e, onPad) => {
+  const thumb = ['fire', 'jump'].map((name) => touchPanel.querySelector(`[data-button="${name}"]`));
+  /** The button for the right thumb that is nearest to it: nobody looks where it lands. */
+  const nearest = (e) => {
+    const far = (button) => {
+      const box = button.getBoundingClientRect();
+      return Math.hypot(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2));
+    };
+    return thumb.reduce((a, b) => (far(b) < far(a) ? b : a)).dataset.button;
+  };
+  /** What a finger works until it is lifted, by where it began. */
+  const zoneOf = (e) => {
+    if (e.target.closest('[data-button="start"]')) return 'start';
+    if (pad.contains(e.target)) return 'pad';
+    if (e.target.closest('.actions')) return 'actions';
+    const box = touchPanel.getBoundingClientRect();
+    return e.clientX < box.left + box.width / 2 ? 'pad' : 'actions';
+  };
+  const track = (e, zone) => {
     const before = touches.get(e.pointerId)?.names ?? [];
-    const button = document.elementFromPoint(e.clientX, e.clientY)?.closest('.actions [data-button]');
-    // Between two buttons a finger keeps the one it had.
-    const names = onPad ? directions(e) : button ? [button.dataset.button] : before;
+    const names = { pad: directions, actions: (at) => [nearest(at)], start: () => ['start'] }[zone](e);
     for (const name of names) if (!before.includes(name)) tapped |= BUTTONS[name];
-    touches.set(e.pointerId, { onPad, names });
+    touches.set(e.pointerId, { zone, names });
     paint();
   };
   const release = (e) => { if (touches.delete(e.pointerId)) paint(); };
@@ -62,9 +77,9 @@ export function createInput(touchPanel) {
   touchPanel.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.target.releasePointerCapture?.(e.pointerId);
-    track(e, pad.contains(e.target));
+    track(e, zoneOf(e));
   });
-  addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) track(e, touches.get(e.pointerId).onPad); });
+  addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) track(e, touches.get(e.pointerId).zone); });
   // A long press is not for the menu of the browser.
   touchPanel.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerup', release);

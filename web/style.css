@@ -124,6 +124,20 @@ canvas:focus-visible { outline: none; }
   .for-keys { display: none; }
   #game { align-content: start; gap: 1.5rem; padding-top: calc(env(safe-area-inset-top, 0px) + 3.75rem); }
 }
+/* Upright there is place under the picture: large controls, low, where the thumbs rest. Start is
+   apart, to not press it by mistake. */
+@media (pointer: coarse) and (orientation: portrait) {
+  #game { min-height: 100dvh; grid-template-rows: auto 1fr; }
+  #touch {
+    --key: min(15.5vw, 11dvh, 5.5rem);
+    position: relative; align-self: stretch; align-items: end; pointer-events: auto;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(1rem, 9dvh, 6rem));
+  }
+  #touch .actions { gap: .5rem; }
+  #touch .actions [data-button="fire"] { margin-top: calc(var(--key) * .9); }
+  #touch .actions [data-button="jump"] { margin-bottom: calc(var(--key) * .9); }
+  #touch .actions [data-button="start"] { position: absolute; top: 0; left: 50%; translate: -50%; width: 6rem; }
+}
 @media (pointer: coarse) and (orientation: landscape) {
   #game { align-content: center; padding-top: 0; }
   /* At the sides of the picture, and over it where there is no place. */

@@ -340,7 +340,7 @@ impl Shot {
             State::Flame => self.remove |= self.time > FLAME_TIME,
         }
         let (sx, sy) = (x - camera.0, y - camera.1);
-        self.remove |= !(-24..408).contains(&sx) || !(0..290).contains(&sy);
+        self.remove |= !(-32..=400).contains(&sx) || !(-16..=272).contains(&sy);
     }
 
     /// Pictures of the ball in the hands of Arthur: frames and places.

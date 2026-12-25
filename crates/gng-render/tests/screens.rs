@@ -115,6 +115,18 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
             .filter(|p| red.iter().any(|c| p[..3] == *c))
             .count()
     };
+    // The parade comes between them. Its first scene ends in a frame, with a name under it.
+    while game.phase() == Phase::Ending {
+        game.step(Input(0));
+    }
+    let frame = advance(&mut game, 22 + 236 + 100);
+    assert_eq!(game.phase(), Phase::Parade);
+    assert!(lit(&frame, 0..192) > 5_000);
+    let name = lit(&frame, 192..224);
+    assert!((50..1000).contains(&name), "{name} pixels");
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    assert_eq!(game.phase(), Phase::Ending);
     let picture = advance(&mut game, 300);
     assert!(lit(&picture, 0..224) > 15_000);
     assert!(red(&advance(&mut game, 200)) > red(&picture) + 500);

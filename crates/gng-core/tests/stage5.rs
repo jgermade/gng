@@ -45,14 +45,15 @@ fn follow(g: &mut Game, way: &[Part]) -> u32 {
         let (mut last, mut stuck) = (0, 0);
         for t in 0.. {
             let (x, y) = g.player().body.px();
-            assert!(t < 1500, "part {i}: stuck at {x},{y}");
+            assert!(t < 2500, "part {i}: stuck at {x},{y}");
             stuck = if x == last { stuck + 1 } else { 0 };
             last = x;
             let toward = |goal: i32| if goal > x { Input::RIGHT } else { Input::LEFT };
-            // Throws lances, and jumps when something is in the way.
+            // Throws lances, which stop him, and jumps when something is in the way.
             let walk = |goal: i32| match t % 40 {
                 0..3 if stuck > 6 => toward(goal) | Input::JUMP,
-                0 | 20 => toward(goal) | Input::FIRE,
+                20 if stuck > 6 => toward(goal) | Input::FIRE,
+                0 => toward(goal) | Input::FIRE,
                 _ => toward(goal),
             };
             let input = match *part {
@@ -113,7 +114,7 @@ fn the_castle_can_be_climbed() {
 
 /// Beats what has a picture of this table and is on the screen.
 fn beat(g: &mut Game, table: u32) {
-    for t in 0..4000 {
+    for t in 0..6000 {
         let enemy = g.sprites().into_iter().find_map(|s| match s.image {
             Image::Table(at, _) if at == table => Some((s.x, s.y)),
             _ => None,
@@ -122,12 +123,12 @@ fn beat(g: &mut Game, table: u32) {
         let (x, _) = g.player().body.px();
         let side = if ex >= x { Input::RIGHT } else { Input::LEFT };
         let away = (Input::LEFT | Input::RIGHT) & !side;
-        let input = match t % 24 {
+        let input = match t % 40 {
             // Not too near.
             _ if (ex - x).abs() < 60 => away,
             0 => side,
             1..3 => Input::JUMP,
-            8 | 16 | 22 => Input::FIRE,
+            12 | 28 => Input::FIRE,
             _ => 0,
         };
         g.protect(9);

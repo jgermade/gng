@@ -166,6 +166,7 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::LuciferDies => 0x2F,
         Event::Advice => 0x17,
         Event::Ending => 0x19,
+        Event::Parade => 0x0C,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
         Event::BossHit if level == 9 => 0x2E,

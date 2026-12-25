@@ -17,9 +17,9 @@ const DEGREE: u32 = 12;
 /// When the light of the scene begins to grow and to go, and when the screen is black.
 const DAWN: u32 = 2;
 const DUSK: u32 = 6615;
-const NIGHT: u32 = 6799;
+pub const NIGHT: u32 = 6799;
 /// The last picture, its letters, and the end of all.
-const PICTURE: u32 = 6815;
+pub const PICTURE: u32 = 6815;
 const LETTERS: u32 = PICTURE + 300;
 const OVER: u32 = PICTURE + 541;
 
@@ -305,13 +305,14 @@ pub fn is_over(time: u32) -> bool {
     time >= OVER
 }
 
-/// Time to jump to when a button is pressed: the last picture, and then its end. While the light
+/// Time to jump to when a button is pressed: the end of the story, where the enemies come, and
+/// then the end of the last picture. While the light
 /// grows nothing is skipped, for those who are still shooting.
 pub fn skip(time: u32) -> u32 {
     if time < DAWN + DEGREE * LIGHT {
         time
     } else if time < PICTURE {
-        PICTURE
+        NIGHT
     } else {
         OVER
     }
@@ -356,7 +357,7 @@ mod tests {
         let light = |t| degrees(DAWN, t) - degrees(DUSK, t);
         assert_eq!([0, 2, 14, 170, 5000].map(light), [0, 1, 2, 15, 15]);
         assert_eq!([DUSK - 1, DUSK, DUSK + 168].map(light), [15, 14, 0]);
-        assert_eq!((skip(100), skip(1000)), (100, PICTURE));
+        assert_eq!((skip(100), skip(1000)), (100, NIGHT));
         assert!(!is_over(skip(1000)) && is_over(skip(PICTURE)));
     }
 }

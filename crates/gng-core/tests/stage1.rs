@@ -57,8 +57,8 @@ fn the_stage_can_be_completed() {
     // Fight from a distance, jumping now and then to reach the head.
     let mut cleared = false;
     for t in 0..12_000 {
-        let fire = if t % 14 < 2 { Input::FIRE } else { 0 };
-        let jump = if t % 90 < 2 { Input::JUMP } else { 0 };
+        let fire = if t % 18 < 2 { Input::FIRE } else { 0 };
+        let jump = if t % 90 / 2 == 5 { Input::JUMP } else { 0 };
         let x = g.player().body.px().0;
         let aim = if x > 5060 {
             Input::LEFT

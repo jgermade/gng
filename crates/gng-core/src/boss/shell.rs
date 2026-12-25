@@ -301,6 +301,11 @@ impl Shell {
         }
     }
 
+    /// Makes the next worm come after some frames.
+    pub fn call_worm(&mut self, frames: u32) {
+        self.next_worm = frames;
+    }
+
     /// A worm comes out at one side of Arthur and goes to any other hole that is not close.
     fn choose_way(&self, w: &mut World) -> Worm {
         let mut pick = |good: &dyn Fn(i32) -> bool| {

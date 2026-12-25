@@ -141,6 +141,8 @@ pub struct Player {
     index: u32,
     timer: u8,
     throwing: bool,
+    /// Where he was going when he threw.
+    stride: u8,
     pub(crate) charge: Charge,
     /// The cape: what it is doing and for how long.
     cape: (Cape, u32),
@@ -164,6 +166,15 @@ enum Cape {
     Lands,
 }
 
+/// Directions of the ground: up does not count.
+fn way(input: Input) -> u8 {
+    if input.held(Input::UP) {
+        0
+    } else {
+        input.0 & (Input::RIGHT | Input::LEFT | Input::DOWN)
+    }
+}
+
 impl Player {
     pub(crate) fn new(x: i32, y: i32, armor: Armor, weapon: Weapon) -> Self {
         let mut p = Self {
@@ -180,6 +191,7 @@ impl Player {
             index: 0,
             timer: 0,
             throwing: false,
+            stride: 0,
             charge: Charge::EMPTY,
             cape: (Cape::Hangs, 0),
         };
@@ -367,6 +379,16 @@ impl Player {
     fn ladder(&self, terrain: &Terrain, y: i32) -> Option<i32> {
         let (delta, _) = self.ladder_end(terrain, y)?;
         (delta.abs() <= 8).then_some(delta)
+    }
+
+    /// Stands at once on the ground near his feet, if there is any.
+    pub(crate) fn settle(&mut self, rom: &Rom, terrain: &Terrain) {
+        const NEAR: (i32, i32) = (24, 64);
+        self.stand(rom);
+        let (x, foot) = (self.body.px().0, self.foot(rom));
+        if let Some(ground) = terrain.surface(x, foot, NEAR.0, NEAR.1) {
+            self.body.y += px(ground - foot);
+        }
     }
 
     fn foot(&self, rom: &Rom) -> i32 {
@@ -625,15 +647,19 @@ impl Player {
                     self.play(rom, self.anim, self.index);
                 }
                 let recovering = self.index > 0 && self.timer <= THROW_RECOVERY;
-                self.throwing = !(recovering && input.0 != 0);
+                // Who goes on walking to the same side does not interrupt himself.
+                let changes = way(input) != self.stride;
+                let acts = pressed.held(Input::FIRE | Input::JUMP);
+                self.throwing = !(recovering && (changes || acts));
             }
         }
         let dir = input.dir();
         self.body.vx = 0;
         if !self.throwing {
-            if pressed.held(Input::JUMP) && !input.held(Input::DOWN) {
+            if pressed.held(Input::JUMP) {
                 self.jump(rom, dir);
-                return None;
+                // He leaves the ground in the same frame.
+                return self.in_air(rom, terrain, input, Input::default(), JUMP_GRAVITY);
             }
             if self.grab_ladder(rom, terrain, input) {
                 return None;
@@ -649,6 +675,7 @@ impl Player {
                     (_, true) => self.throw(rom, pose::THROW_UP, Aim::Up),
                     _ => self.throw(rom, pose::THROW, Aim::Forward),
                 });
+                self.stride = way(input);
             } else if crouched {
                 self.animate(rom, self.record(pose::CROUCH), 1);
             } else if dir != 0 {

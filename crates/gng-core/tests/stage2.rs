@@ -58,7 +58,7 @@ fn climb(game: &mut Game, goal: i32) {
 
 fn fight(g: &mut Game) -> bool {
     for t in 0..12_000 {
-        let fire = if t % 14 < 2 { Input::FIRE } else { 0 };
+        let fire = if t % 18 < 2 { Input::FIRE } else { 0 };
         let x = g.player().body.px().0;
         // Turns around now and then, because the lion is at one side or the other.
         let aim = match t % 80 {
@@ -197,8 +197,8 @@ fn arthur_keeps_his_things_from_the_first_stage() {
     g.dress(Armor::Gold);
     g.teleport(5090, 440);
     for t in 0..12_000 {
-        let fire = if t % 14 < 2 { Input::FIRE } else { 0 };
-        let jump = if t % 90 < 2 { Input::JUMP } else { 0 };
+        let fire = if t % 18 < 2 { Input::FIRE } else { 0 };
+        let jump = if t % 120 / 2 == 6 { Input::JUMP } else { 0 };
         let aim = match g.player().body.px().0 {
             // The key is on the right.
             _ if g.key_waits() => Input::RIGHT,

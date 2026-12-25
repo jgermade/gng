@@ -1,5 +1,6 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
+use crate::parade::Moment;
 use crate::{
     actors::{fourth, second, third, Actor, ChestRules, Flight, Item, Kind, Path, World},
     advice,
@@ -9,7 +10,7 @@ use crate::{
     input::Input,
     intro,
     magic::{Charge, Double, Mirror, Spell},
-    map,
+    map, parade,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
     rank::{changed, Grade, Rank},
@@ -51,6 +52,8 @@ pub enum Phase {
     Advice,
     /// The scenes after the last boss.
     Ending,
+    /// Between them, the enemies and their names.
+    Parade,
     GameOver,
 }
 
@@ -131,6 +134,7 @@ pub enum Event {
     Advice,
     /// The princess comes back.
     Ending,
+    Parade,
     Clear,
     GameOver,
 }
@@ -221,6 +225,11 @@ pub struct Game {
     /// Chests seen since the beginning of the stage.
     chests: u32,
     rank: Rank,
+    /// Scene of the parade, and its buttons in the last frame.
+    scene: u32,
+    acted: Input,
+    /// The last boss was beaten.
+    finished: bool,
     /// Times that all the stages were completed.
     rounds: u32,
     events: Vec<Event>,
@@ -290,6 +299,9 @@ impl Game {
             wind: Rng::new(0x1A11),
             chests: 0,
             rank: Rank::new(),
+            scene: 0,
+            acted: Input::default(),
+            finished: false,
             rounds: 0,
             events: Vec::new(),
         };
@@ -312,6 +324,13 @@ impl Game {
         intro::view(self.time)
     }
     /// What the scenes after the last boss show now, or nothing if the screen is black.
+    pub fn parade_view(&self) -> Option<parade::View> {
+        parade::view(&self.rom, self.scene, self.time)
+    }
+    /// Whether the last boss was beaten in this game.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
     pub fn ending_view(&self) -> Option<ending::View> {
         ending::view(&self.rom, self.time)
     }
@@ -330,7 +349,10 @@ impl Game {
         self.phase
     }
     pub fn phase_time(&self) -> u32 {
-        self.time
+        match self.phase {
+            Phase::Parade => parade::frozen(&self.rom, self.scene, self.time),
+            _ => self.time,
+        }
     }
     /// Bottom left corner of the view, in world pixels.
     pub fn camera(&self) -> (i32, i32) {
@@ -498,7 +520,9 @@ impl Game {
 
     fn scroll_x(&self) -> i32 {
         // The view does not show the door of the fourth stage before its boss dies.
-        let end = if self.shell_stands() {
+        let end = if self.floor.is_some_and(|f| f.is_in_tower()) {
+            0
+        } else if self.shell_stands() {
             stage4::BOSS_CAMERA
         } else if self.level_index == stage5::LEVEL {
             stage5::CAMERA_END
@@ -553,6 +577,7 @@ impl Game {
                 } else if start {
                     self.score = 0;
                     self.rank = Rank::new();
+                    self.finished = false;
                     self.lives = LIVES;
                     self.next_life = EXTRA_LIVES[0];
                     self.checkpoint = 0;
@@ -583,6 +608,7 @@ impl Game {
             Phase::Clear => self.leave(start),
             Phase::Advice => self.show_advice(start),
             Phase::Ending => self.show_ending(start),
+            Phase::Parade => self.show_parade(start),
             Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
                     self.quit();
@@ -653,12 +679,100 @@ impl Game {
     }
 
     fn show_ending(&mut self, start: bool) {
+        let story = self.time <= ending::NIGHT;
         if start {
             self.time = ending::skip(self.time);
         }
-        if ending::is_over(self.time) {
+        if story && self.time >= ending::NIGHT {
+            self.events.push(Event::Parade);
+            self.begin_scene(0);
+            self.enter(Phase::Parade);
+        } else if ending::is_over(self.time) {
             self.events.push(Event::GameOver);
             self.enter(Phase::GameOver);
+        }
+    }
+
+    /// Puts Arthur, or nobody, where a scene of the parade begins.
+    fn begin_scene(&mut self, scene: u32) {
+        let start = parade::start(&self.rom, scene);
+        self.scene = scene;
+        self.rng = Rng::new(parade::SEEDS[scene as usize]);
+        self.rank = Rank::new();
+        self.checkpoint = start.checkpoint;
+        self.select_level(start.level);
+        self.player.weapon = Weapon::Lance;
+        self.player = Player::new(start.at.0, start.at.1, Armor::Gold, Weapon::Lance);
+        // The knights of the third stage do not take part.
+        let knight = |k: Kind| matches!(k, Kind::Knight { .. });
+        self.placements.retain(|p| !knight(p.kind));
+        self.slots.truncate(self.placements.len());
+        self.player.safe = 0;
+        self.enters = false;
+        self.center_camera();
+        if scene == parade::PRINCESS {
+            self.camera = parade::GARDEN;
+        } else {
+            self.update_blocks();
+            let terrain = Terrain {
+                level: &self.level,
+                blocks: &self.blocks,
+            };
+            self.player.settle(&self.rom, &terrain);
+        }
+        // The bat, the worm and the fly come in time to be seen at the end.
+        match scene {
+            parade::BAT => self.spawn_timer = parade::BAT_COMES,
+            parade::WORM => {
+                if let Some(Boss::Shell(shell)) = &mut self.boss {
+                    shell.call_worm(parade::WORM_COMES);
+                }
+            }
+            parade::FLY => {
+                if let Some(Boss::Fly(fly)) = &mut self.boss {
+                    fly.wake();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether enemies come and Arthur does what the buttons say.
+    fn acts(&self) -> bool {
+        matches!(self.phase, Phase::Play | Phase::Parade)
+    }
+
+    /// Nobody else is in the last scene of the parade.
+    fn alone(&self) -> bool {
+        self.phase == Phase::Parade && self.scene + 1 == parade::SCENES
+    }
+
+    fn show_parade(&mut self, start: bool) {
+        // What happens in the scenes does not count.
+        let (score, lives) = (self.score, self.lives);
+        match parade::moment(&self.rom, self.scene, self.time - 1) {
+            Moment::Plays(input) if self.scene != parade::PRINCESS => {
+                let pressed = input.pressed(self.acted);
+                self.acted = input;
+                self.play(input, pressed);
+            }
+            Moment::Over if self.scene + 1 < parade::SCENES => {
+                self.begin_scene(self.scene + 1);
+                self.enter(Phase::Parade);
+            }
+            Moment::Over => {
+                self.enter(Phase::Ending);
+                self.time = ending::NIGHT;
+            }
+            _ => self.acted = Input::default(),
+        }
+        (self.score, self.lives) = (score, lives);
+        // Their songs would hide the one of the parade.
+        let song = |e: &Event| matches!(e, Event::BossWake | Event::BossDie | Event::Clear);
+        self.events.retain(|e| !song(e));
+        if start && self.phase == Phase::Parade {
+            self.enter(Phase::Ending);
+            self.time = ending::PICTURE;
         }
     }
 
@@ -763,9 +877,11 @@ impl Game {
         self.step_player(input, pressed);
         self.step_magic(input, pressed);
         self.follow_player();
-        self.place_actors();
+        if !self.alone() {
+            self.place_actors();
+        }
         self.blow();
-        if playing {
+        if self.acts() && !self.alone() {
             self.spawn();
         }
         self.step_actors();
@@ -834,6 +950,13 @@ impl Game {
         self.blocks.extend(self.bridge.map(stage4::bridge));
         if let Some(lucifer) = self.boss.as_ref().and_then(Boss::lucifer) {
             self.blocks.extend(lucifer.floor().blocks());
+            // Who is where a foot lands goes up with it.
+            let (x, y) = self.player.body.px();
+            let under = |b: &Block| (b.left..b.right).contains(&x) && y < b.top + ARTHUR_STANDS;
+            if let Some(foot) = lucifer.feet().find(under).filter(|b| y > b.bottom) {
+                self.player.body.y = crate::px(foot.top + ARTHUR_STANDS);
+            }
+            self.blocks.extend(lucifer.feet());
         }
         let (cx, cy) = self.camera;
         // One wall of the fifth stage stays while a titan of that room is alive.
@@ -863,12 +986,11 @@ impl Game {
             blocks: &self.blocks,
         };
         let (was_grounded, was_alive) = (self.player.grounded(), self.player.alive());
-        // Ignore the button when too many weapons are in flight.
-        let mut pressed = pressed;
-        if self.shots.iter().filter(|s| s.counts()).count() >= Shot::limit(self.player.weapon) {
-            pressed.0 &= !Input::FIRE;
-        }
-        if let Some(throw) = self.player.step(&self.rom, &terrain, input, pressed) {
+        // He moves his arm in vain when too many weapons are in flight.
+        let flying = self.shots.iter().filter(|s| s.counts()).count();
+        let can_throw = flying < Shot::limit(self.player.weapon);
+        let throw = self.player.step(&self.rom, &terrain, input, pressed);
+        if let Some(throw) = throw.filter(|_| can_throw) {
             // The double throws too. A sword only turns around its owner.
             let double = self.double.as_ref().and_then(Double::hand);
             if let Some((x, y)) = double.filter(|_| self.player.weapon != Weapon::Sword) {
@@ -886,7 +1008,7 @@ impl Game {
         if was_grounded && self.player.body.vy > 0 {
             self.events.push(Event::Jump);
         }
-        if !was_grounded && was_alive && self.player.grounded() && self.phase == Phase::Play {
+        if !was_grounded && was_alive && self.player.grounded() && self.acts() {
             self.events.push(Event::Land);
         }
         let limit = if self.shell_stands() {
@@ -1753,6 +1875,7 @@ impl Game {
             // The game ends when all is dark.
             if dead >= boss::lucifer::DIES {
                 self.events.push(Event::Ending);
+                self.finished = true;
                 self.enter(Phase::Ending);
             }
             return;
@@ -1792,6 +1915,9 @@ impl Game {
         let mut out = Vec::new();
         if self.phase == Phase::Title {
             return out;
+        }
+        if self.phase == Phase::Parade && self.scene == parade::PRINCESS {
+            return vec![parade::princess(&self.rom, self.time)];
         }
         if let Some(from) = self.bridge {
             boss::bridge(from, &mut out);
@@ -1887,6 +2013,18 @@ impl Game {
     #[doc(hidden)]
     pub fn set_rounds(&mut self, rounds: u32) {
         self.rounds = rounds;
+    }
+
+    /// Goes to a scene of the parade, for tests.
+    #[doc(hidden)]
+    pub fn show_scene(&mut self, scene: u32) {
+        self.begin_scene(scene);
+        self.enter(Phase::Parade);
+    }
+
+    /// Scene of the parade, which is only valid during it.
+    pub fn scene(&self) -> u32 {
+        self.scene
     }
 
     /// Gives points, for tests.

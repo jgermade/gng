@@ -168,7 +168,7 @@ const BRIDGE: [Way; 3] = [
             (3, J),
             (51, 0),
             (3, J),
-            (31, R),
+            (40, R),
             (50, 0),
             (3, J),
             (39, R),
@@ -188,9 +188,11 @@ fn the_tongues_can_be_crossed() {
         let g = &mut game;
         g.teleport(start.0, start.1);
         for (frames, input) in plan {
-            for _ in 0..*frames {
+            for t in 0..*frames {
+                // The ways stop for a frame before every jump.
+                let stops = t == 0 && input & Input::JUMP != 0;
                 g.protect(9);
-                g.step(Input(*input));
+                g.step(Input(if stops { 0 } else { *input }));
                 let at = g.player().body.px();
                 assert!(g.player().alive(), "died at {at:?} from {start:?}");
             }

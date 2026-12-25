@@ -184,6 +184,12 @@ impl Fly {
         self.body.px()
     }
 
+    /// Begins without waiting for Arthur, when its swarm is already on the way.
+    pub fn wake(&mut self) {
+        self.enter(State::Swarms);
+        self.time = 150;
+    }
+
     fn enter(&mut self, state: State) {
         self.state = state;
         self.time = 0;

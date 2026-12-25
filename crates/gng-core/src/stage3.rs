@@ -35,6 +35,8 @@ pub struct Floor {
 pub const FLOOR_END: i32 = 1920;
 const FLOOR_START: i32 = 48;
 const FLOOR_STOP: i32 = 1584;
+/// Where the tower gets wider than the screen.
+const FLOOR_OPENS: i32 = 544;
 const FLOOR_SPEED: i32 = 89;
 /// After this height it goes faster.
 const FLOOR_FAST: (i32, i32) = (1463, 102);
@@ -79,6 +81,11 @@ impl Floor {
 
     pub fn surface(&self) -> i32 {
         (self.y >> 8) + FLOOR_SURFACE
+    }
+
+    /// The camera does not move sideways in the upper part of the tower.
+    pub fn is_in_tower(&self) -> bool {
+        self.y < px(FLOOR_OPENS)
     }
 
     pub fn camera(&self) -> i32 {

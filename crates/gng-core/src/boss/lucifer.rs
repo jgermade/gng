@@ -5,7 +5,7 @@
 use crate::{
     actors::{Actor, Kind, World},
     game::Event,
-    physics::{bounds, overlap},
+    physics::{bounds, overlap, Block},
     px,
     rank::{changed, Grade},
     stage6::{Floor, PIECES as FLOOR_PIECES, TOP as FLOOR_TOP},
@@ -763,6 +763,26 @@ impl Lucifer {
             _ => (352, 64),
         };
         (picture, foot)
+    }
+
+    /// The feet that are on the floor are solid.
+    pub fn feet(&self) -> impl Iterator<Item = Block> + '_ {
+        const FLOOR: i32 = 64;
+        /// Its ends in the left foot, from its place.
+        const ENDS: (i32, i32) = (-28, 15);
+        let there = [false, true].into_iter().filter(|_| !self.defeated());
+        there.filter_map(|right| {
+            let (x, y) = self.leg(right).1;
+            let ends = [mirror(x + ENDS.0, right), mirror(x + ENDS.1, right)];
+            (y == FLOOR).then(|| Block {
+                left: ends[0].min(ends[1]),
+                right: ends[0].max(ends[1]),
+                bottom: y - 18,
+                top: y - 2,
+                only_arthur: true,
+                ..Block::default()
+            })
+        })
     }
 
     pub fn sprites(&self, out: &mut Vec<Sprite>) {

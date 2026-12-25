@@ -97,6 +97,8 @@ fn strong_rays_break_the_floor_until_arthur_starts_again() {
         g.step(Input(Input::RIGHT));
     }
     for _ in 0..4000 {
+        // Even if it breaks under him.
+        g.hang(287, 72);
         g.protect(9);
         g.step(Input(0));
         assert_eq!(g.phase(), Phase::Play);
@@ -127,10 +129,17 @@ fn strong_rays_break_the_floor_until_arthur_starts_again() {
 /// Counts the letters of each page, and looks for the last picture.
 fn see_the_ending(g: &mut Game) {
     let (mut pages, mut before, mut pictures) = (Vec::new(), 0, 0);
-    while g.phase() == Phase::Ending {
+    let (mut scenes, mut names) = (0, 0);
+    while g.phase() != Phase::GameOver {
         g.step(Input(0));
+        // Between the story and the picture there is a parade, with a single song.
+        if g.phase() == Phase::Parade {
+            scenes += g.events().iter().filter(|e| **e == Event::Parade).count();
+            names = names.max(g.scene());
+            continue;
+        }
         let letters = match g.ending_view() {
-            _ if g.phase() != Phase::Ending => break,
+            _ if g.phase() == Phase::GameOver => break,
             Some(EndingView::Scene { text, .. }) => text.len(),
             Some(EndingView::Picture { .. }) => {
                 pictures += 1;
@@ -146,6 +155,7 @@ fn see_the_ending(g: &mut Game) {
     // The first one is the greeting.
     assert_eq!(pages[1..], [284, 319, 302]);
     assert_eq!(pictures, 541);
+    assert_eq!((scenes, names), (1, 12));
 }
 
 #[test]

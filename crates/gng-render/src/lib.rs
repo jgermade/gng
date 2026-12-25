@@ -5,8 +5,8 @@ mod title;
 mod town;
 
 use gng_core::{
-    advice::TILE, stage6, Background, EndingView, Game, Image, Phase, Sprite, COUPLE_CAMERA,
-    DEMON_CAMERA, ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
+    advice::TILE, stage6, Background, EndingView, Game, Image, ParadeView, Phase, Sprite,
+    COUPLE_CAMERA, DEMON_CAMERA, ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
 };
 use gng_rom::{
     level::{Tile, LEVEL_COUNT},
@@ -336,6 +336,24 @@ impl Frame {
         }
     }
 
+    /// What is over a scene of the parade: the weapon, and then a frame and a name.
+    fn parade(&mut self, game: &Game, view: &ParadeView) {
+        if !view.framed {
+            // Nobody plays the scene of the princess.
+            if !game.is_exploration() {
+                self.weapon(game);
+            }
+            return;
+        }
+        let (left, right) = (FRAME.0 * 4, (WIDTH - FRAME.0) * 4);
+        for (y, line) in self.pixels.chunks_exact_mut(WIDTH * 4).enumerate() {
+            let end = if y < HEIGHT - FRAME.1 { left } else { right };
+            line[..end].as_chunks_mut::<4>().0.fill(BLACK);
+            line[right..].as_chunks_mut::<4>().0.fill(BLACK);
+        }
+        self.message(game.rom(), &view.name, &game.level().text_palettes);
+    }
+
     fn golden_floor(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), light: u32) {
         let mut palettes = level.front_palettes;
         dim(&mut palettes, light);
@@ -363,7 +381,7 @@ impl Frame {
             self.ending(game);
             return;
         }
-        if game.phase() == Phase::GameOver && game.last_boss_dead().is_some() {
+        if game.phase() == Phase::GameOver && game.finished() {
             self.game_over(game);
             return;
         }
@@ -371,12 +389,21 @@ impl Frame {
             self.world_map(game);
             return;
         }
+        let parade = match game.phase() {
+            Phase::Parade => match game.parade_view() {
+                Some(view) => Some(view),
+                None => return,
+            },
+            _ => None,
+        };
         // The backdrop scrolls at half speed.
         let back = if game.level_index() == FOURTH_LEVEL {
             crystal_back(camera)
         } else {
             (camera.0 / 2, camera.1 / 2)
         };
+        let shift = parade.as_ref().map_or((0, 0), |v| v.shift);
+        let back = (back.0 + shift.0, back.1 + shift.1);
         let first_level = game.level_index() == 0;
         let second_level = game.level_index() == 1;
         let time = game.phase_time();
@@ -406,6 +433,10 @@ impl Frame {
             for palette in back_palettes.iter_mut().chain(&mut front_palettes) {
                 fade_out(palette, dead, 0);
             }
+        }
+        if let Some(view) = &parade {
+            dim(&mut back_palettes, LIGHT - view.darkness);
+            dim(&mut front_palettes, LIGHT - view.darkness);
         }
         let shell_gone = shell_dead.is_some_and(|dead| dead >= SHELL_FADES);
         let opened = game.door_open();
@@ -452,7 +483,11 @@ impl Frame {
             }
         }
         if second_level {
-            let palettes = rom.palettes(town::FLAME_PALETTES);
+            let mut palettes = rom.palettes(town::FLAME_PALETTES);
+            dim(
+                &mut palettes,
+                LIGHT - parade.as_ref().map_or(0, |v| v.darkness),
+            );
             for (x, y, tile) in town::flames(rom, camera.0, time, game.door_open()) {
                 let at = (x - camera.0, screen_y(y, camera.1));
                 self.tile(at.0, at.1, 8, tile, &palettes, |row| {
@@ -471,6 +506,10 @@ impl Frame {
         }
         for sprite in game.sprites() {
             self.sprite(rom, &palettes, camera, sprite);
+        }
+        if let Some(view) = parade {
+            self.parade(game, &view);
+            return;
         }
         // The original shows the rain instead of the text in one of every five frames.
         if game.pours() && game.phase_time().is_multiple_of(5) {
@@ -596,6 +635,10 @@ fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
         (camera.0 / 2, camera.1 / 2 + 128)
     }
 }
+
+/// Black sides and bottom of the scenes of the parade.
+const FRAME: (usize, usize) = (32, 32);
+const BLACK: [u8; 4] = [0, 0, 0, 0xFF];
 
 /// The floor of the last boss is another one when it is already dark, this long after his death.
 const GOLDEN: u32 = 200;

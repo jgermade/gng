@@ -83,10 +83,7 @@ impl Frame {
                 NUMBER,
             );
         }
-        self.weapon_box(game, hud.weapon, hud.magic.and_then(|m| m.full()));
-        if let Some(charge) = hud.magic {
-            self.magic_bar(game, charge.lights());
-        }
+        self.weapon(game);
         for life in 0..hud.lives.min(5) as i32 {
             for (dx, dy, code) in [
                 (0, 0, 0x2620),
@@ -124,6 +121,15 @@ impl Frame {
             }
             Phase::GameOver => self.game_over(game),
             _ => {}
+        }
+    }
+
+    /// The weapon and the magic that it has.
+    pub(crate) fn weapon(&mut self, game: &Game) {
+        let hud = game.hud();
+        self.weapon_box(game, hud.weapon, hud.magic.and_then(|m| m.full()));
+        if let Some(charge) = hud.magic {
+            self.magic_bar(game, charge.lights());
         }
     }
 

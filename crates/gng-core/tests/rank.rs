@@ -4,7 +4,7 @@
 use gng_core::{Game, Image, Input, Phase};
 use gng_rom::Rom;
 
-const LEVELS: [usize; 6] = [0, 1, 2, 3, 5, 9];
+const LEVELS: [usize; 6] = [0, 1, 3, 5, 7, 9];
 /// Frames until the game cannot be harder.
 const HARDEST: u32 = 20_000;
 

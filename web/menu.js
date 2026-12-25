@@ -2,7 +2,8 @@
 // finger: every option is a real control of the page, and moving around only moves the focus.
 
 import { leftByPlayer } from './fullscreen.js';
-import { SLOTS, card, nearest } from './slots.js';
+import { AUTO } from './saves.js';
+import { SLOTS, card, nameOf, nearest } from './slots.js';
 import { DEFAULT_KEYS, exchangeKey, keep, settings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +39,8 @@ export function createMenu(game) {
   let message = '';
   // What waits for a yes.
   let asked = null;
+  // The saved games were offered before playing: there is nothing to go back to.
+  let offered = false;
 
   for (let volume = 0; volume <= 100; volume += 10) $('volume').add(new Option(`${volume}`));
   for (const row of menu.querySelectorAll('.option')) {
@@ -60,7 +63,12 @@ export function createMenu(game) {
 
   function showSlots() {
     const playing = game.saves.playing();
-    $('slots').replaceChildren(...SLOTS.map((slot) => card(slot, game.saves.look(slot), playing)));
+    // While somebody plays, the last game is that one. In the title there is nothing to put in the
+    // empty slots, so only the others are seen.
+    const full = (playing ? SLOTS : [AUTO, ...SLOTS]).filter(game.saves.look);
+    const shown = playing || !full.length ? SLOTS : full;
+    $('slots').replaceChildren(...shown.map((slot) => card(slot, game.saves.look(slot), playing)));
+    $('slots').style.setProperty('--cards', shown.length);
   }
 
   /** Back to the cards, on a button of one of them. */
@@ -86,9 +94,9 @@ export function createMenu(game) {
       else say('This game cannot be loaded.');
     } else if (what === 'delete') {
       if (!kept) return;
-      ask(slot, `Delete slot ${slot}?`, 'Delete', 'This cannot be undone.', () => {
+      ask(slot, `Delete ${nameOf(slot)}?`, 'Delete', 'This cannot be undone.', () => {
         game.saves.remove(slot);
-        openSlots(slot, `Slot ${slot} is empty.`);
+        openSlots(slot, 'Deleted.');
       });
     } else if (kept) {
       ask(slot, `Save in slot ${slot}?`, 'Save', `The game of stage ${kept.stage} that is there is lost.`, save);
@@ -134,7 +142,7 @@ export function createMenu(game) {
     else {
       const changes = document.activeElement?.matches('select, .keys button');
       if (used !== 'hand') hints.push([accept_, changes ? 'Change' : 'Choose', accept]);
-      hints.push([back_, main ? 'Play' : 'Back', back]);
+      hints.push([back_, main ? 'Play' : offered && openedPage().id === 'saves-page' ? 'Title screen' : 'Back', back]);
       if (slotHere() && used !== 'hand' && !document.activeElement.closest('.empty')) hints.push([remove_, 'Delete', () => useSlot('delete', slotHere())]);
       if (openedPage().id === 'picture-page' && !isBar()) hints.push([bar_, 'See the picture', changeBar]);
     }
@@ -158,29 +166,39 @@ export function createMenu(game) {
     message = '';
     root.classList.remove('bar');
     for (const page of menu.querySelectorAll('.page')) page.hidden = page.id !== id;
-    $('menu-title').textContent = $(id).dataset.title;
+    $('menu-title').textContent = offered && id === 'saves-page' ? 'Load game' : $(id).dataset.title;
     if (id === 'controls-page') showKeys();
-    if (id === 'saves-page') showSlots();
+    if (id === 'saves-page') {
+      showSlots();
+      from ??= '.do button';
+    }
     $('sheet').scrollTop = 0;
     ((from && $(id).querySelector(from)) || places()[0]).focus();
     showNote();
   }
 
-  /** `text` is something to say, if there is. */
-  function open(text = '') {
+  function open() {
     if (!game.started() || !menu.hidden || game.touch.isOpen()) return;
     menu.hidden = false;
     root.classList.add('paused');
     game.pause(true);
     apply();
     openPage('main-page');
-    if (text) say(text);
+  }
+
+  /** Before playing, the games that can go on, with the last one first. */
+  function offer() {
+    if (![AUTO, ...SLOTS].some(game.saves.look)) return;
+    open();
+    offered = true;
+    openPage('saves-page', '.load');
   }
 
   function say(text) { message = text; showNote(); }
 
   function close() {
     menu.hidden = true;
+    offered = false;
     root.classList.remove('paused', 'bar');
     waiting = null;
     game.pause(false);
@@ -191,6 +209,7 @@ export function createMenu(game) {
     if (waiting) { waiting = null; showKeys(); showNote(); }
     else if (isBar()) changeBar();
     else if (openedPage().id === 'main-page') close();
+    else if (offered && openedPage().id === 'saves-page') { game.restart(); close(); }
     else if (openedPage().id === 'ask-page') openSlots(asked.slot, '');
     else openPage('main-page', `[data-page="${openedPage().id}"]`);
   }
@@ -331,7 +350,7 @@ export function createMenu(game) {
   for (const button of menu.querySelectorAll('[data-page]')) {
     button.addEventListener('click', () => openPage(button.dataset.page));
   }
-  $('open-menu').addEventListener('click', () => open());
+  $('open-menu').addEventListener('click', open);
   $('resume').addEventListener('click', close);
   $('slots').addEventListener('click', (event) => {
     const pressed = event.target.closest('[data-do]');
@@ -351,7 +370,7 @@ export function createMenu(game) {
   apply();
 
   return {
-    open,
+    offer,
     close,
     /** Says something that went wrong. */
     say,

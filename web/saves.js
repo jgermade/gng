@@ -2,8 +2,9 @@
 // go where the page can write at once, even while it is being closed.
 
 const NAME = 'gng-saves';
-const AUTO = 'auto';
-/** The pictures are apart: they are much longer, and only the slots have them. */
+/** The slot of the last game, which is saved by itself. */
+export const AUTO = 'auto';
+/** The pictures are apart: they are much longer. */
 const PICTURE = 'gng-picture-';
 
 function read() {
@@ -24,7 +25,7 @@ export function save(game, slot, picture = '') {
   const [stage, score, lives] = [game.stage(), game.score(), game.lives()];
   if (!write({ ...read(), [slot]: { game: pack(bytes), when: Date.now(), stage, score, lives } })) return false;
   // The game counts more than its picture.
-  try { if (slot !== AUTO) localStorage.setItem(PICTURE + slot, picture); } catch { localStorage.removeItem(PICTURE + slot); }
+  try { localStorage.setItem(PICTURE + slot, picture); } catch { localStorage.removeItem(PICTURE + slot); }
   return true;
 }
 
@@ -46,11 +47,3 @@ export function load(game, slot) {
     return kept ? game.restore(unpack(kept.game)) : null;
   } catch { return null; }
 }
-
-/** Keeps the game that is played. Once it is over nothing is kept. */
-export function saveAlone(game) {
-  if (save(game, AUTO)) return;
-  if (!game.save()) remove(AUTO);
-}
-
-export const loadAlone = (game) => load(game, AUTO);

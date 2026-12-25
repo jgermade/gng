@@ -303,9 +303,14 @@ async function testPhone(browser, url, errors) {
     assert(await menuShown(), 'Escape only cancels the change');
     await page.reload();
     await page.waitForSelector('#game:not([hidden])', { timeout: 5000 });
-    assert(await menuShown(), 'the game that was played waits in the menu');
-    assert.match(await page.textContent('#note'), /where you left it/);
+    assert(await menuShown(), 'the last game is offered');
+    assert.strictEqual(await page.textContent('#menu-title'), 'Load game');
+    assert.match(await page.textContent('.card:focus-within'), /Stage 1Last game/);
     await shot('menu-back');
+    await press('Enter');
+    assert(!await menuShown(), 'and goes on');
+    await press('Escape');
+    assert(await page.isVisible('#resume'));
     await page.click('[data-page="controls-page"]');
     assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'X', 'the keys are remembered');
     await page.click('#reset-keys');
@@ -331,15 +336,17 @@ async function testPhone(browser, url, errors) {
     await page.waitForTimeout(200);
     await page.reload();
     await page.waitForSelector('#game:not([hidden])', { timeout: 5000 });
-    assert(!await menuShown(), 'a game that was left does not come back');
+    assert.match(await page.textContent('.card:focus-within'), /Stage 1Last game/, 'the game that was left is offered too');
+    await press('Escape');
+    assert(!await menuShown(), 'nobody has to take it');
     await press('Escape');
     await page.click('[data-page="saves-page"]');
-    assert.strictEqual(await page.locator('.card .do button').count(), 5, 'the title cannot take the place of a game');
+    assert.strictEqual(await page.locator('.card .do button').count(), 2, 'the title cannot take the place of a game');
     // Only the first frame can be compared, so the game is stopped there.
     await page.evaluate(() => {
       document.getElementById('slots').addEventListener('click', () => document.getElementById('open-menu').click(), { once: true });
     });
-    await page.click('.card .load');
+    await page.click('.card[data-slot="2"] .load');
     assert.deepStrictEqual(await screen(), savedAt, 'the slot brings the same picture');
     await press('Escape');
     await page.waitForTimeout(500);
@@ -420,7 +427,9 @@ async function testPhone(browser, url, errors) {
     await page.waitForFunction(() => !/^(|Reading.*)$/.test(document.getElementById('note').textContent));
     assert(await menuShown(), 'a bad file keeps the game');
     await page.setInputFiles('#rom', process.env.GNG_ROM);
-    await page.waitForSelector('#menu', { state: 'hidden' });
+    await page.waitForFunction(() => document.getElementById('menu-title').textContent === 'Load game');
+    await press('Escape');
+    assert(!await menuShown(), 'the title follows');
     await press('Escape');
     await page.click('[data-page="rom-page"]');
     await page.click('#forget-rom');

@@ -5,7 +5,7 @@ import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
-import { load, loadAlone, look, remove, save, saveAlone } from './saves.js';
+import { AUTO, load, look, remove, save } from './saves.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
@@ -33,14 +33,13 @@ const menu = createMenu({
   waitsForStart: () => game.waitsForStart(),
   pause(on) {
     paused = on;
-    if (on) saveAlone(game);
+    if (on) saveAlone();
     input.release();
     audio?.pause(on);
   },
   restart() {
     game.restart();
     audio?.silence();
-    saveAlone(game);
   },
   saves: {
     look,
@@ -57,6 +56,9 @@ const menu = createMenu({
 
 followOrientation(() => game !== null);
 
+/** Keeps the game that is played. The last one stays until there is another. */
+function saveAlone() { save(game, AUTO, picture.small()); }
+
 /** After a saved game is loaded, with its sounds. Returns whether there was one. */
 function goOn(sounds) {
   if (!sounds) return false;
@@ -64,12 +66,12 @@ function goOn(sounds) {
   audio?.play(sounds);
   // It was saved with the width of its window.
   picture.apply();
-  saveAlone(game);
+  saveAlone();
   return true;
 }
 
 // The last chance before the page is closed, also in phones.
-addEventListener('pagehide', () => { if (game) saveAlone(game); });
+addEventListener('pagehide', () => { if (game) saveAlone(); });
 
 function run() {
   let last = performance.now();
@@ -95,7 +97,7 @@ function run() {
       picture.draw();
       if (now - saved >= SAVE_EACH) {
         saved = now;
-        saveAlone(game);
+        saveAlone();
       }
       const best = game.ranking();
       if (String(best) !== ranking) {
@@ -117,8 +119,8 @@ async function start(bytes) {
   if (game) {
     // Every set that is accepted has the same sound.
     audio?.silence();
-    goOn(loadAlone(game));
     menu.close();
+    menu.offer();
     return;
   }
   audio = await createAudio(loaded.module, bytes).catch(() => null);
@@ -130,7 +132,7 @@ async function start(bytes) {
   touch.apply();
   $('screen').focus();
   run();
-  if (goOn(loadAlone(game))) menu.open('Your game is where you left it.');
+  menu.offer();
 }
 
 async function pick(file) {

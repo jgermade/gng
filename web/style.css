@@ -131,9 +131,9 @@ canvas:focus-visible { outline: none; }
 .keys { display: grid; grid-template-columns: 1fr 1.1fr 1.1fr; align-items: center; gap: .5rem; margin-bottom: .3rem; }
 #menu .keys button { min-height: 1.7em; padding: 0 .3em; background: #221e18d0; border-radius: .3rem; }
 #menu .keys button:focus { background: var(--accent); color: #1a1206; outline: 0; }
-/* The saved games: five cards in a row, or two by two where they do not fit. */
-#sheet:has(#saves-page:not([hidden])) { width: min(100%, 60em); }
-#slots { display: grid; grid-template-columns: repeat(5, minmax(0, 11.5em)); justify-content: center; gap: .8em; padding: .5em; font-size: .85em; }
+/* The saved games: cards in a row, or two by two where they do not fit. */
+#sheet:has(#saves-page:not([hidden])) { width: min(100%, 66em); }
+#slots { display: grid; grid-template-columns: repeat(var(--cards, 5), minmax(0, min(11.5em, 33vh))); justify-content: center; gap: .8em; padding: .5em; font-size: .85em; }
 .card { display: grid; gap: .35em; align-content: start; padding: .5em; border-radius: .5em; background: #2b2620; transition: translate .12s; }
 .card.empty { background: #2b262090; }
 .card:focus-within { translate: 0 -.2em; outline: 3px solid var(--ink); background: #3a3329; }
@@ -146,14 +146,16 @@ canvas:focus-visible { outline: none; }
 #menu .card .delete { position: absolute; top: 0; right: 0; width: 1.9em; padding: .3em; border-radius: 0 0 0 .4em; background: #000000b8; }
 #menu .card .delete:focus { background: #e2483a; color: #fff; }
 .delete svg { display: block; width: 100%; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.when { margin: 0; text-align: center; font-size: .8em; color: #c9bfa8; white-space: nowrap; }
+.name { margin: 0; text-align: center; line-height: 1.2; }
+.when { margin: 0; line-height: 1.2; text-align: center; font-size: .8em; color: #c9bfa8; white-space: nowrap; }
 .chips { display: flex; justify-content: center; gap: .35em; }
 .chip { padding: 0 .4em; border-radius: .25em; background: #00000066; font-size: .8em; }
 .chip i { margin-right: .3em; font-style: normal; color: var(--accent); }
 .lives i { color: #f2566a; }
 .do { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .35em; align-self: end; }
-/* Everything has the same height, with or without a game. */
-.empty .do { margin-top: 1.55em; }
+/* The buttons are at the same height, with or without a game. */
+.card { grid-template-rows: auto auto 1fr; }
+.card:not(.empty) { grid-template-rows: none; }
 @media (pointer: coarse) { #menu .card button { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } }
 @media (max-width: 40rem) {
   #slots { grid-template-columns: repeat(2, minmax(0, 11.5em)); }

@@ -1,6 +1,8 @@
 // The slots of the saved games, as cards that are all seen at once: the picture of the moment, the
 // stage, the lives and the points, and what can be done with each one.
 
+import { AUTO } from './saves.js';
+
 export const SLOTS = [1, 2, 3, 4, 5];
 
 const DATE = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -24,17 +26,21 @@ function chip(className, sign, name, value) {
   return made;
 }
 
+/** How a slot is called in a sentence. */
+export const nameOf = (slot) => (slot === AUTO ? 'the last game' : `slot ${slot}`);
+
 /** `kept` is what is in the slot, or null. Without a game to save, a full slot is only loaded. */
 export function card(slot, kept, playing) {
   const made = make('article', kept ? 'card' : 'card empty');
   made.dataset.slot = slot;
-  made.ariaLabel = `Slot ${slot}`;
+  const name = make('p', 'name', slot === AUTO ? 'Last game' : `Slot ${slot}`);
+  made.ariaLabel = name.textContent;
   const picture = make('div', 'picture');
   const actions = make('div', 'do');
   if (!kept) {
     picture.append(make('span', '', 'Empty'));
     actions.append(button('save', slot, 'Save', `Saves the game in slot ${slot}.`));
-    made.append(picture, make('p', 'when', `Slot ${slot}`), actions);
+    made.append(picture, name, actions);
     return made;
   }
   if (kept.picture) {
@@ -43,18 +49,18 @@ export function card(slot, kept, playing) {
     image.src = kept.picture;
     picture.append(image);
   }
-  const bin = button('delete', slot, '', `Deletes slot ${slot}.`);
-  bin.ariaLabel = `Delete slot ${slot}`;
+  const bin = button('delete', slot, '', `Deletes ${nameOf(slot)}.`);
+  bin.ariaLabel = `Delete ${nameOf(slot)}`;
   bin.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4"/></svg>';
-  picture.append(make('span', 'tag', `${slot} · Stage ${kept.stage}`), bin);
+  picture.append(make('span', 'tag', `Stage ${kept.stage}`), bin);
   const chips = make('div', 'chips');
   chips.append(
     chip('lives', '♥\uFE0E', 'Lives', `${kept.lives ?? 0}`),
     chip('points', '★\uFE0E', 'Points', kept.score.toLocaleString('en')),
   );
-  actions.append(button('load', slot, 'Load', playing ? 'The current game is lost if it is not saved.' : `Goes on with slot ${slot}.`));
+  actions.append(button('load', slot, 'Load', playing ? 'The current game is lost if it is not saved.' : `Goes on with ${nameOf(slot)}, where you left it.`));
   if (playing) actions.append(button('save', slot, 'Save', `Takes the place of slot ${slot}.`));
-  made.append(picture, make('p', 'when', DATE.format(kept.when)), chips, actions);
+  made.append(picture, name, make('p', 'when', DATE.format(kept.when)), chips, actions);
   return made;
 }
 

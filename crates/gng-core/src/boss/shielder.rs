@@ -24,6 +24,8 @@ const FLOOR_Y: i32 = 112;
 /// When the body falls apart, in frames after its last wound.
 const BODY_FALLS: u32 = 124;
 const HEALTH: u8 = 22;
+/// Frames before it can be hurt again.
+const SAFE: u32 = 3;
 /// Frames from the moment it feels Arthur until its body is no longer of stone, and until it
 /// begins to walk.
 const ALIVE: u32 = 158;
@@ -144,6 +146,7 @@ pub struct Shielder {
     breath: u32,
     pub health: u8,
     flash: u32,
+    safe: u32,
     song: bool,
 }
 
@@ -158,6 +161,7 @@ impl Shielder {
             breath: 0,
             health: HEALTH,
             flash: 0,
+            safe: 0,
             song: false,
         }
     }
@@ -186,6 +190,7 @@ impl Shielder {
         let target = w.target;
         self.time += 1;
         self.flash = self.flash.saturating_sub(1);
+        self.safe = self.safe.saturating_sub(1);
         match self.state {
             State::Asleep => {
                 self.time = 0;
@@ -223,8 +228,12 @@ impl Shielder {
                     w.events.push(Event::BossDie);
                 }
                 if (27..200).contains(&self.time) && self.time.is_multiple_of(4) {
-                    // Lower when only the legs are left.
-                    let low = if self.time < BODY_FALLS { -10 } else { -45 };
+                    // Around the head at first, and then all over, lower as it falls.
+                    let ((left, wide), (low, high)) = match self.time {
+                        ..67 => ((-69, 38), (16, 40)),
+                        67..BODY_FALLS => ((-48, 96), (8, 50)),
+                        _ => ((-48, 112), (-40, 64)),
+                    };
                     let boom = Kind::Effect {
                         table: EXPLOSION,
                         first: 13,
@@ -232,7 +241,7 @@ impl Shielder {
                         ticks: 9,
                     };
                     let mut any = |size| w.rng.below(size) as i32;
-                    let (dx, dy) = (any(112) - 52, any(60) + low);
+                    let (dx, dy) = (left + any(wide), low + any(high));
                     w.spawned.push(Actor::new(boom, x + dx, y + dy));
                 }
             }
@@ -312,12 +321,18 @@ impl Shielder {
 
     /// Checks a weapon against the boss: `None` if it misses, else whether it did damage.
     pub fn struck(&mut self, at: (i32, i32), shot: Bounds, power: u8) -> Option<bool> {
-        if self.state != State::Fighting {
-            return None;
-        }
-        if overlap(at, shot, self.head(), bounds(0, 0, 16, 18)) {
-            if self.flash == 0 {
-                self.flash = 12;
+        // It can be hurt as soon as it is no longer of stone, with its head in its hand.
+        let head = match self.state {
+            State::Fighting => self.head(),
+            State::Waking if self.time >= ALIVE => {
+                let ((x, y), (_, dx, dy)) = (self.body.px(), since(&WAKING_HEAD, self.time));
+                (x + dx, y + dy)
+            }
+            _ => return None,
+        };
+        if overlap(at, shot, head, bounds(0, 0, 16, 18)) {
+            if self.safe == 0 {
+                (self.flash, self.safe) = (12, SAFE);
                 self.health = self.health.saturating_sub(power);
                 if self.health == 0 {
                     self.state = State::Dying;
@@ -487,12 +502,26 @@ mod tests {
             .map(|t| step(&mut b, if t == 0 { 5100 } else { 5000 }).len())
             .collect();
         assert!(!b.fighting());
-        assert_eq!(b.struck((5218, 152), bounds(0, 0, 4, 4), 1), None);
         assert!(fallen.iter().all(|n| *n < 3));
         assert_eq!(fallen.iter().sum::<usize>(), 16 + 89 + 16);
         assert_eq!(fallen.drain(ALIVE as usize..).sum::<usize>(), 0);
         step(&mut b, 5000);
         assert!(b.fighting());
+    }
+
+    #[test]
+    fn it_can_be_hurt_before_it_roars() {
+        let mut b = Shielder::new();
+        let shot = bounds(0, 0, 4, 4);
+        for _ in 0..ALIVE {
+            assert_eq!(b.struck((5198, 120), shot, 1), None);
+            step(&mut b, 5100);
+        }
+        step(&mut b, 5100);
+        // With its head in its hand. Measured.
+        assert!(!b.fighting());
+        assert_eq!(b.struck((5198, 120), shot, 1), Some(true));
+        assert_eq!(b.health, HEALTH - 1);
     }
 
     #[test]

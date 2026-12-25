@@ -325,14 +325,31 @@ impl Actor {
                 self.remove |= w.terrain.solid(x, y - 6);
             }
             Kind::Clam { far } => {
-                // It draws circles that drift to the right.
+                // It draws circles that drift to the right. It begins anywhere in one of them,
+                // in any direction.
                 let (radius, period, drift) = if far { (16, 100, 95) } else { (14, 96, 51) };
-                let seed = self.home.0 / 8 + self.home.1 / 16;
-                let turn = self.time as i32 * 720 / period + seed * 90;
-                let angle = if seed % 2 == 0 { turn } else { -turn };
+                if self.stage == 0 {
+                    self.stage = 1;
+                    self.part = w.rng.below(48) as usize;
+                }
+                let (begins, turn) = (self.part as i32 / 2 * 30, self.time as i32 * 720 / period);
+                let angle = begins
+                    + if self.part.is_multiple_of(2) {
+                        turn
+                    } else {
+                        -turn
+                    };
+                let at = |angle| {
+                    let radius = 256 * radius;
+                    (
+                        sine(angle + 180) * radius / UNIT,
+                        sine(angle) * radius / UNIT,
+                    )
+                };
+                let ((x, y), first) = (at(angle), at(begins));
                 let shift = self.time as i32 * (drift + w.grade.clam());
-                self.body.x = px(self.home.0) + shift + sine(angle + 180) * 256 / UNIT * radius;
-                self.body.y = px(self.home.1) + sine(angle) * 256 / UNIT * radius;
+                self.body.x = px(self.home.0) + shift + x - first.0;
+                self.body.y = px(self.home.1) + y - first.1;
                 self.cycle(0, 2, 16);
             }
             Kind::BlueFlame => self.cycle(0, 3, 8),

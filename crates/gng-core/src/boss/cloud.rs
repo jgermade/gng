@@ -2,7 +2,7 @@
 //! its eye can be hurt, and the smoke around it stops weapons.
 
 use crate::{
-    actors::World,
+    actors::{Actor, Kind, World},
     game::Event,
     physics::{bounds, overlap, Body},
     px,
@@ -82,8 +82,25 @@ const PUFFS: [(i32, i32, Size); 26] = [
     (2, -16, Large),
     (-30, -14, Large),
 ];
-/// The puffs at the end of the list stay behind when it moves.
-const LAG: usize = 26;
+/// In a rush some puffs go with the eye, and the others stay behind and nearer to its way.
+const LAG: usize = 14;
+/// Positions that it remembers, for its tail.
+const PATH: usize = 27;
+const FOLLOW: [usize; 11] = [0, 4, 6, 7, 10, 12, 13, 15, 17, 19, 21];
+
+/// Now and then its smoke turns around the eye in three rings, clockwise. For each one, how many
+/// puffs it has, their size, its radius, and what they turn in each frame in 1/64 of a turn.
+const RINGS: [(usize, Size, i32, u32); 3] =
+    [(4, Small, 24, 3), (12, Medium, 40, 2), (9, Large, 48, 1)];
+/// The rings cannot come before this time, nor before this other after the last ones. Then they
+/// come in one of so many looks, each 20 frames of a circle, and last up to 5 times this.
+const FIRST_RINGS: u32 = 540;
+const NEXT_RINGS: u32 = 300;
+const RING_LOOKS: u32 = 20;
+const RING_CHANCE: u32 = 16;
+const RINGS_LAST: u32 = 60;
+/// It leaves smoke behind: one puff each so many frames, in a rush and in a circle.
+const TRAIL: (u32, u32) = (2, 10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -165,6 +182,9 @@ pub struct Cloud {
     clockwise: bool,
     health: u8,
     safe: u32,
+    /// Frames that the rings still last, and until they can come again.
+    rings: u32,
+    calm: u32,
     /// Last positions, latest first.
     path: Vec<(i32, i32)>,
 }
@@ -181,6 +201,8 @@ impl Cloud {
             clockwise: false,
             health: HEALTH,
             safe: 0,
+            rings: 0,
+            calm: FIRST_RINGS,
             path: Vec::new(),
         }
     }
@@ -312,8 +334,14 @@ impl Cloud {
         self.time += 1;
         self.age += 1;
         self.safe = self.safe.saturating_sub(1);
+        if self.rings > 0 {
+            self.rings -= 1;
+        } else if self.is_solid() {
+            self.calm = self.calm.saturating_sub(1);
+        }
+        self.leave_smoke(w);
         self.path.insert(0, self.body.px());
-        self.path.truncate(LAG + 1);
+        self.path.truncate(PATH);
         match self.state {
             State::Asleep => {
                 self.time = 0;
@@ -349,6 +377,13 @@ impl Cloud {
                     w.events.push(Event::CloudRumbles);
                 }
                 self.circle();
+                if self.calm == 0
+                    && self.time.is_multiple_of(RING_LOOKS)
+                    && w.rng.below(RING_CHANCE) == 0
+                {
+                    self.rings = RINGS_LAST * (1 + w.rng.below(5));
+                    self.calm = NEXT_RINGS;
+                }
                 if self.time >= length {
                     self.enter(State::Pause(SHORT_PAUSE));
                 }
@@ -382,26 +417,79 @@ impl Cloud {
         }
     }
 
+    /// Puffs that stay where they are, and vanish.
+    fn leave_smoke(&self, w: &mut World) {
+        let every = match self.state {
+            State::Rush(Rush::Vertical { .. } | Rush::Sideways { .. }) => TRAIL.0,
+            State::Rush(_) | State::Orbit(_) => TRAIL.1,
+            _ => return,
+        };
+        if self.time.is_multiple_of(every) {
+            let mut near = || w.rng.below(49) as i32 - 24;
+            let (dx, dy) = (near(), near());
+            let (x, y) = self.body.px();
+            let smoke = Kind::Effect {
+                table: TABLE,
+                first: 6,
+                last: 11,
+                ticks: 3,
+            };
+            w.spawned.push(Actor::new(smoke, x + dx, y + dy));
+        }
+    }
+
+    /// Where a puff is while the smoke turns in rings, seen from the eye.
+    fn ring(&self, puff: usize) -> Option<(i32, i32, Size)> {
+        let mut first = 0;
+        for (count, size, radius, speed) in RINGS {
+            if puff < first + count {
+                let place = 720 * (puff - first) as i32 / count as i32;
+                let turned = (self.age * speed % 64) as i32 * 720 / 64;
+                let angle = -place - turned;
+                let across = sine(angle + 180) * radius / UNIT;
+                return Some((across, sine(angle) * radius / UNIT, size));
+            }
+            first += count;
+        }
+        None
+    }
+
     /// Puffs that can be touched: position, frame and whether they are large.
     fn puffs(&self) -> impl Iterator<Item = (i32, i32, u16, Size)> + '_ {
         let (x, y) = self.body.px();
         let rushes = matches!(self.state, State::Rush(_));
-        PUFFS.iter().enumerate().map(move |(i, &(dx, dy, size))| {
-            let lag = if rushes { i } else { i / 4 };
-            let (px, py) = self.path.get(lag).copied().unwrap_or((x, y));
-            let wobble = |phase: u32| {
-                let angle = (self.age + i as u32 * 7 + phase) % 60 * 12;
-                sine(angle as i32) * 3 / UNIT
-            };
-            let turn = [0, 1, 2, 2, 1][((self.age / 4 + i as u32) % 5) as usize];
-            let frame = turn
-                + match size {
+        PUFFS
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &(dx, dy, size))| {
+                let first = |size| match size {
                     Small => 3,
                     Medium => 6,
                     Large => 9,
                 };
-            (px + dx + wobble(0), py + dy + wobble(15), frame, size)
-        })
+                if self.rings > 0 {
+                    let (dx, dy, size) = self.ring(i)?;
+                    return Some((x + dx, y + dy, first(size), size));
+                }
+                let trails = rushes && !FOLLOW.contains(&i);
+                let (px, py, dx, dy) = if trails {
+                    let last = self.path.get(LAG).copied().unwrap_or((x, y));
+                    (last.0, last.1, dx / 2, dy / 2)
+                } else {
+                    (x, y, dx, dy)
+                };
+                let wobble = |phase: u32| {
+                    let angle = (self.age + i as u32 * 7 + phase) % 60 * 12;
+                    sine(angle as i32) * 3 / UNIT
+                };
+                let turn = [0, 1, 2, 2, 1][((self.age / 4 + i as u32) % 5) as usize];
+                Some((
+                    px + dx + wobble(0),
+                    py + dy + wobble(15),
+                    turn + first(size),
+                    size,
+                ))
+            })
     }
 
     fn is_solid(&self) -> bool {
@@ -417,6 +505,7 @@ impl Cloud {
                 self.safe = SAFE;
                 self.health = self.health.saturating_sub(power);
                 if self.health == 0 {
+                    self.rings = 0;
                     self.enter(State::Dying);
                 }
             }
@@ -650,5 +739,30 @@ mod tests {
             step(&mut boss, &mut rng, (4320, 1695));
         }
         assert!(boss.defeated());
+    }
+
+    #[test]
+    fn its_smoke_turns_in_rings() {
+        let mut boss = Cloud::new();
+        boss.body = Body::at(4300, 1660);
+        boss.enter(State::Orbit(500));
+        boss.rings = 60;
+        let place = |boss: &Cloud, i: usize| {
+            let (x, y, _, _) = boss.puffs().nth(i).unwrap();
+            (x - 4300, y - 1660)
+        };
+        assert_eq!(boss.puffs().count(), 25);
+        for (i, radius) in [(0, 24), (3, 24), (4, 40), (15, 40), (16, 48), (24, 48)] {
+            let (x, y) = place(&boss, i);
+            assert!(
+                (x * x + y * y - radius * radius).abs() < 150,
+                "{i}: {x} {y}"
+            );
+        }
+        // Measured: the outer ring takes 64 frames, and the others 32 and 21.
+        assert!(place(&boss, 16).0 > 45);
+        boss.age = 16;
+        assert!(place(&boss, 16).1 < -45);
+        assert!(place(&boss, 4).0 < -37);
     }
 }

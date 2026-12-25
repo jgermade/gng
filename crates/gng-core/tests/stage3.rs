@@ -289,3 +289,37 @@ fn the_first_long_tongue_comes_out_only_once() {
     visit(3300);
     assert_eq!(visit(2230), 0);
 }
+
+#[test]
+fn clams_begin_their_circles_where_they_are() {
+    let Some(mut g) = game() else { return };
+    // One of them is at (1008, 1360). Measured: circles of radius 14, that take 96 frames.
+    let place = (1008, 1360);
+    let mut seen = Vec::new();
+    g.teleport(1000, 1330);
+    for _ in 0..96 {
+        g.carry_to(1000, 1330);
+        g.protect(9);
+        g.step(Input(0));
+        let near = |s: &gng_core::Sprite| (s.x - place.0).abs() + (s.y - place.1).abs();
+        let clam = |s: &gng_core::Sprite| s.image == gng_core::Image::Table(0x2_ECB0, s_frame(s));
+        let sprites = g.sprites();
+        let at = sprites.iter().filter(|s| clam(s)).min_by_key(|s| near(s));
+        seen.extend(at.map(|s| (s.x, s.y)));
+    }
+    let (x, y) = seen[0];
+    assert!(
+        (x - place.0).abs() < 4 && (y - place.1).abs() < 4,
+        "{x} {y}"
+    );
+    let top = seen.iter().map(|p| p.1).max().unwrap();
+    let bottom = seen.iter().map(|p| p.1).min().unwrap();
+    assert!((26..=30).contains(&(top - bottom)), "{bottom} {top}");
+}
+
+fn s_frame(s: &gng_core::Sprite) -> u16 {
+    match s.image {
+        gng_core::Image::Table(_, frame) => frame,
+        _ => 0,
+    }
+}

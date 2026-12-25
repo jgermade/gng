@@ -61,12 +61,11 @@
           <button class="row" data-page="rom-page">ROM set</button>
         </div>
         <div class="page" id="saves-page" data-title="Saved games" hidden>
-          <label class="row option" id="slot-row" data-note="">
-            <span>Slot</span>
-            <select id="slot"></select>
-          </label>
-          <button class="row" id="save-slot" data-note="Takes the place of what is in the slot.">Save the game</button>
-          <button class="row" id="load-slot" data-note="The current game is lost if it is not saved.">Load the game</button>
+          <div id="slots"></div>
+        </div>
+        <div class="page" id="ask-page" data-title="" hidden>
+          <button class="row" id="no">Cancel</button>
+          <button class="row" id="yes"></button>
         </div>
         <div class="page" id="picture-page" data-title="Picture and sound" hidden>
           <label class="row option" data-note="The original monitor stretched the picture to 4:3.">

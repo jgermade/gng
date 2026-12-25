@@ -51,6 +51,10 @@ export async function loadEngine(url) {
     /** Number of the stage, from 1, and the points. */
     stage() { return wasm.stage(); },
     score() { return wasm.score(); },
+    /** Lives that are left, as the game shows them. */
+    lives() { return wasm.lives(); },
+    /** Column of the picture where Arthur is. */
+    arthurAt() { return wasm.arthur_at(); },
     /** Whether the title, or the book of "CONTINUE", is shown: both wait for the start button. */
     waitsForStart() { return wasm.waits_for_start() === 1; },
     /** Asks for another width of the picture, and returns the one that it takes. */

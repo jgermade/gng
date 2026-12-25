@@ -314,13 +314,13 @@ async function testPhone(browser, url, errors) {
 
     // Saved games. A slot brings back the same picture, now and another day.
     await page.click('[data-page="saves-page"]');
-    assert.strictEqual(await page.textContent('#slot-row b'), '1 · Empty');
-    await page.click('#load-slot');
-    assert.match(await page.textContent('#note'), /no game/);
-    await page.click('#save-slot');
-    assert.strictEqual(await page.textContent('#slot-row b'), '1 · Stage 1');
+    assert.strictEqual(await page.locator('.card.empty').count(), 5, 'five empty slots');
+    await press('ArrowRight', 'Enter');
+    assert.match(await page.textContent('#note'), /Saved in slot 2/);
+    const second = page.locator('.card').nth(1);
+    assert.match(await second.textContent(), /Stage 1.*♥/s);
+    await page.waitForFunction(() => document.querySelector('.card img')?.naturalWidth === 320);
     const savedAt = await screen();
-    await press('ArrowUp');
     await shot('menu-saves');
     await press('Escape', 'Escape');
     await page.keyboard.down('ArrowRight');
@@ -334,16 +334,33 @@ async function testPhone(browser, url, errors) {
     assert(!await menuShown(), 'a game that was left does not come back');
     await press('Escape');
     await page.click('[data-page="saves-page"]');
-    // Only the first frame can be compared, so the page is stopped there.
+    assert.strictEqual(await page.locator('.card .do button').count(), 5, 'the title cannot take the place of a game');
+    // Only the first frame can be compared, so the game is stopped there.
     await page.evaluate(() => {
-      const loaded = document.getElementById('load-slot');
-      loaded.addEventListener('click', () => document.getElementById('open-menu').click(), { once: true });
+      document.getElementById('slots').addEventListener('click', () => document.getElementById('open-menu').click(), { once: true });
     });
-    await page.click('#load-slot');
+    await page.click('.card .load');
     assert.deepStrictEqual(await screen(), savedAt, 'the slot brings the same picture');
     await press('Escape');
     await page.waitForTimeout(500);
     assert.notStrictEqual((await screen()).sum, savedAt.sum, 'and the game goes on');
+
+    // What would be lost is asked first.
+    await press('Escape');
+    await page.click('[data-page="saves-page"]');
+    const slot = () => page.evaluate(() => localStorage.getItem('gng-saves').match(/"2":\{[^}]*/)?.[0]);
+    const old = await slot();
+    await page.click('.card[data-slot="2"] .save');
+    assert.match(await page.textContent('#menu-title'), /Save in slot 2/);
+    await press('Escape');
+    assert.strictEqual(await slot(), old, 'Escape keeps the old one');
+    await press('Delete');
+    assert.match(await page.textContent('#menu-title'), /Delete slot 2/);
+    await shot('menu-ask');
+    await press('ArrowDown', 'Enter');
+    assert.strictEqual(await slot(), undefined, 'the slot is empty');
+    assert.strictEqual(await page.locator('.card.empty').count(), 5);
+    await press('Escape', 'Escape');
 
     // The set is a file of this browser. One that an older version kept elsewhere is moved there.
     const size = fs.statSync(process.env.GNG_ROM).size;

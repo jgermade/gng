@@ -5,7 +5,7 @@ import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
-import { load, loadAlone, look, save, saveAlone } from './saves.js';
+import { load, loadAlone, look, remove, save, saveAlone } from './saves.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
@@ -44,7 +44,9 @@ const menu = createMenu({
   },
   saves: {
     look,
-    save: (slot) => save(game, slot),
+    remove,
+    playing: () => game.save() !== null,
+    save: (slot) => save(game, slot, picture.small()),
     load: (slot) => goOn(load(game, slot)),
   },
   applyPicture: picture.apply,

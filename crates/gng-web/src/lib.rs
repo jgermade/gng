@@ -169,6 +169,19 @@ pub extern "C" fn score() -> u32 {
     with(|s| s.game.as_ref().map_or(0, |g| g.hud().score))
 }
 
+/// Lives that are left, as the game shows them.
+#[no_mangle]
+pub extern "C" fn lives() -> u32 {
+    with(|s| s.game.as_ref().map_or(0, |g| g.hud().lives))
+}
+
+/// Column of the picture where Arthur is.
+#[no_mangle]
+pub extern "C" fn arthur_at() -> i32 {
+    let column = |g: &Game| g.player().body.px().0 - g.view().0;
+    with(|s| s.game.as_ref().map_or(0, column))
+}
+
 /// Sound numbers of the original game: below 32 are songs, from 32 on effects.
 const FIRST_EFFECT: u8 = 32;
 const SILENCE: u8 = 0xF0;

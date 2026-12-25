@@ -39,8 +39,15 @@ const SAFE: u32 = 20;
 const HEART_TARGET: Bounds = bounds(0, 0, 21, 21);
 /// Frames that the last explosion takes before the key falls.
 const DYING: u32 = 26;
-/// Fires keep burning on the shell for so long after that.
-const BURNS: u32 = 200;
+/// Fires of the dead shell: their places in the ROM, how long they burn, frames of each picture,
+/// and how many begin in each frame. Each one is seen in one of four frames.
+const FIRES: u32 = 0x3_F63E;
+const FIRE_COUNT: u32 = 63;
+const BURNS: u32 = 210;
+const FIRE_FRAMES: std::ops::Range<u16> = 3..9;
+const FIRE_TICKS: u32 = 6;
+const FIRES_BEGIN: u32 = 3;
+const FIRE_SEEN: u32 = 4;
 
 /// When the first heart disappears from the dead shell. The others go before.
 const HEARTS_GO: u32 = 116;
@@ -279,6 +286,7 @@ pub struct Shell {
     hearts: [Heart; HEARTS.len()],
     /// The ways from each hole.
     ways: [Vec<Way>; HOLES.len()],
+    fires: Vec<(i32, i32)>,
     worms: [Option<Worm>; WORMS.len()],
     /// Frames until the next one of each, and the next lice.
     next_worms: [u32; WORMS.len()],
@@ -298,6 +306,10 @@ impl Shell {
                 dead: 0,
             }; HEARTS.len()],
             ways: HOLES.map(|(from, ways)| ways.iter().map(|w| way(rom, from, w)).collect()),
+            fires: (0..FIRE_COUNT)
+                .map(|i| FIRES + 4 * i)
+                .map(|at| (rom.u16(at).into(), rom.u16(at + 2).into()))
+                .collect(),
             worms: [const { None }; WORMS.len()],
             next_worms: WORMS,
             next_lice: LICE.to_vec(),
@@ -351,11 +363,7 @@ impl Shell {
             }
             slot.take_if(|worm| worm.gone());
         }
-        if let Some(time) = self.dead() {
-            if time < BURNS && time.is_multiple_of(3) {
-                let x = 3560 + w.rng.below(440) as i32;
-                w.spawned.push(fire(x, 60 + w.rng.below(80) as i32));
-            }
+        if self.dead().is_some() {
             return;
         }
         for i in 0..WORMS.len() {
@@ -463,6 +471,21 @@ impl Shell {
         for worm in self.worms.iter().flatten() {
             worm.sprites(out);
         }
+        let Some(time) = self.dead().filter(|&time| time < BURNS) else {
+            return;
+        };
+        for (i, &(x, y)) in (0..).zip(&self.fires) {
+            let burns = time.checked_sub(i / FIRES_BEGIN);
+            if let Some(burns) = burns.filter(|_| (time + i).is_multiple_of(FIRE_SEEN)) {
+                let frame = (burns / FIRE_TICKS) as u16 % FIRE_FRAMES.len() as u16;
+                out.push(Sprite {
+                    x,
+                    y,
+                    flip: false,
+                    image: Image::Table(FIRE, FIRE_FRAMES.start + frame),
+                });
+            }
+        }
     }
 }
 
@@ -541,6 +564,26 @@ mod tests {
             let near = (at.0 - x).abs() <= 8 && (at.1 - y).abs() <= 8;
             assert!(near, "{time}: {at:?}");
         }
+    }
+
+    #[test]
+    fn the_dead_shell_burns_everywhere() {
+        let Some(rom) = rom() else { return };
+        let mut shell = Shell::new(&rom);
+        let mut burning = |dead| {
+            for heart in &mut shell.hearts {
+                (heart.health, heart.dead) = (0, dead);
+            }
+            let mut out = Vec::new();
+            shell.sprites(&mut out);
+            let fire = |s: &Sprite| matches!(s.image, Image::Table(FIRE, _));
+            out.retain(fire);
+            out.iter().map(|s| s.x).collect::<Vec<_>>()
+        };
+        let all: Vec<_> = (100..104).flat_map(&mut burning).collect();
+        assert_eq!(all.len(), FIRE_COUNT as usize);
+        assert!(all.iter().all(|x| (3540..4020).contains(x)));
+        assert!(burning(1).len() < 3 && burning(BURNS).is_empty());
     }
 
     #[test]

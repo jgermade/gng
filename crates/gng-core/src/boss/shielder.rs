@@ -223,9 +223,7 @@ impl Shielder {
                     w.events.push(Event::BossDie);
                 }
                 if (27..200).contains(&self.time) && self.time.is_multiple_of(4) {
-                    // Scatter explosions without needing randomness, lower when only the legs
-                    // are left.
-                    let k = self.time as i32 / 4;
+                    // Lower when only the legs are left.
                     let low = if self.time < BODY_FALLS { -10 } else { -45 };
                     let boom = Kind::Effect {
                         table: EXPLOSION,
@@ -233,7 +231,8 @@ impl Shielder {
                         last: 17,
                         ticks: 9,
                     };
-                    let (dx, dy) = (k * 37 % 112 - 52, k * 23 % 60 + low);
+                    let mut any = |size| w.rng.below(size) as i32;
+                    let (dx, dy) = (any(112) - 52, any(60) + low);
                     w.spawned.push(Actor::new(boom, x + dx, y + dy));
                 }
             }

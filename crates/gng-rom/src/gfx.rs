@@ -11,7 +11,7 @@ pub const TRANSPARENT: u8 = 15;
 /// Expands planar 4bpp data: each group of four bytes holds eight pixels, plane 0 first.
 pub(crate) fn decode(gfx: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(gfx.len() * 2);
-    for planes in gfx.chunks_exact(4) {
+    for planes in gfx.as_chunks::<4>().0 {
         for bit in (0..8).rev() {
             out.push((0..4).fold(0, |px, p| px | (planes[p] >> bit & 1) << p));
         }

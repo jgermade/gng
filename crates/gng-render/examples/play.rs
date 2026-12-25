@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if step == "!" {
             frame.draw(&game);
             let mut ppm = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
-            ppm.extend(frame.pixels.chunks_exact(4).flat_map(|p| &p[..3]));
+            ppm.extend(frame.pixels.as_chunks::<4>().0.iter().flat_map(|p| &p[..3]));
             std::fs::write(format!("{prefix}{shots}.ppm"), ppm)?;
             shots += 1;
         } else if let Some(n) = step.strip_prefix('p') {

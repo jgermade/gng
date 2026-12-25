@@ -36,7 +36,7 @@ impl Default for Frame {
 
 impl Frame {
     fn clear(&mut self) {
-        for p in self.pixels.chunks_exact_mut(4) {
+        for p in self.pixels.as_chunks_mut::<4>().0 {
             p.copy_from_slice(&[0, 0, 0, 0xFF]);
         }
     }
@@ -353,7 +353,13 @@ impl Frame {
             return;
         }
         let (left, right) = (FRAME.0 * 4, (WIDTH - FRAME.0) * 4);
-        for (y, line) in self.pixels.chunks_exact_mut(WIDTH * 4).enumerate() {
+        for (y, line) in self
+            .pixels
+            .as_chunks_mut::<{ WIDTH * 4 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let end = if y < HEIGHT - FRAME.1 { left } else { right };
             line[..end].as_chunks_mut::<4>().0.fill(BLACK);
             line[right..].as_chunks_mut::<4>().0.fill(BLACK);

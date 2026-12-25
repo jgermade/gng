@@ -75,7 +75,11 @@ impl Ranking {
 
     pub fn to_bytes(&self) -> [u8; Self::SIZE] {
         let mut bytes = [0; Self::SIZE];
-        for (row, to) in self.0.iter().zip(bytes.chunks_exact_mut(LONGEST + 4)) {
+        for (row, to) in self
+            .0
+            .iter()
+            .zip(bytes.as_chunks_mut::<{ LONGEST + 4 }>().0)
+        {
             to[..LONGEST].copy_from_slice(&row.name);
             to[LONGEST..].copy_from_slice(&row.points.to_le_bytes());
         }

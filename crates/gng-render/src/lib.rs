@@ -132,10 +132,23 @@ impl Frame {
         }
     }
 
-    fn sprite(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), sprite: Sprite) {
+    fn sprite(
+        &mut self,
+        rom: &Rom,
+        level: &Level,
+        camera: (i32, i32),
+        sprite: Sprite,
+        dying: Option<u32>,
+    ) {
         let (x, y) = (sprite.x - camera.0, screen_y(sprite.y, camera.1));
         let mut palettes = &level.sprite_palettes;
         let mut stone = *palettes;
+        if let Some(dead) = dying {
+            for i in DARKENED {
+                fade_out(&mut stone[i], dead, 60);
+            }
+            palettes = &stone;
+        }
         if matches!(sprite.image, Image::Table(BRIDGE, _)) {
             stone[BRIDGE_PALETTE.0] = rom.palette(BRIDGE_PALETTE.1);
             palettes = &stone;
@@ -228,7 +241,7 @@ impl Frame {
             }
         }
         for sprite in view.sprites.into_iter().rev() {
-            self.sprite(rom, world, camera, sprite);
+            self.sprite(rom, world, camera, sprite, None);
         }
     }
 
@@ -278,6 +291,11 @@ impl Frame {
                 }
             }
         }
+        if let Some(dead) = game.last_boss_dead() {
+            for palette in back_palettes.iter_mut().chain(&mut front_palettes) {
+                fade_out(palette, dead, 0);
+            }
+        }
         let shell_gone = shell_dead.is_some_and(|dead| dead >= SHELL_FADES);
         let opened = game.door_open();
         let gate = Gate::of_level(game.level_index());
@@ -289,6 +307,8 @@ impl Frame {
                 tile
             } else if second_level {
                 town::front_tile(rom, level.front_tile(x, y), x, y, time)
+            } else if let Some(floor) = game.broken_floor() {
+                floor.tile(level.front_tile(x, y), x, y)
             } else {
                 let tile = level.front_tile(x, y);
                 // The wood behind the shell repeats, so it can be taken from beside it.
@@ -330,7 +350,7 @@ impl Frame {
             }
         }
         for sprite in game.sprites() {
-            self.sprite(rom, level, camera, sprite);
+            self.sprite(rom, level, camera, sprite, game.last_boss_dead());
         }
         // The original shows the rain instead of the text in one of every five frames.
         if game.pours() && game.phase_time().is_multiple_of(5) {
@@ -454,6 +474,18 @@ fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
         (camera.0 - 1536, camera.1 + 160)
     } else {
         (camera.0 / 2, camera.1 / 2 + 128)
+    }
+}
+
+/// Palettes of the sprites that get darker when the last boss dies: Arthur and the body of the
+/// boss, but not the fire.
+const DARKENED: [usize; 2] = [0, 23];
+
+/// When the last boss dies everything goes dark, down to some light in 1/200.
+fn fade_out(palette: &mut Palette, time: u32, least: i32) {
+    let light = (200 - (time.saturating_sub(10) as i32).min(200)).max(least);
+    for channel in palette.iter_mut().flatten() {
+        *channel = (i32::from(*channel) * light / 200) as u8;
     }
 }
 

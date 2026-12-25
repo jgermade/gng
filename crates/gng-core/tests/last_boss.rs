@@ -1,0 +1,153 @@
+//! Fights against the last boss with the real ROM, given by the `GNG_ROM` environment variable.
+//! Without it these tests are skipped, because the ROM cannot be part of the repository.
+
+use gng_core::{Event, Game, Image, Input, Phase};
+use gng_rom::Rom;
+
+const LEVEL: usize = 9;
+const BOSS: u32 = 0x5_360A;
+
+fn game() -> Option<Game> {
+    let Some(path) = std::env::var_os("GNG_ROM") else {
+        eprintln!("skipped: set GNG_ROM to the path of the ROM set");
+        return None;
+    };
+    let zip = std::fs::read(path).expect("GNG_ROM must be readable");
+    let mut game = Game::new(Rom::from_zip(&zip).expect("GNG_ROM must be a valid set"));
+    while game.level_index() != LEVEL {
+        game.step(Input(0));
+        game.step(Input(Input::RIGHT));
+    }
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    while game.phase() != Phase::Play {
+        game.step(Input(0));
+    }
+    Some(game)
+}
+
+/// Lets Arthur run in.
+fn enter(g: &mut Game) {
+    while g.player().body.px().0 < 287 {
+        g.step(Input(Input::LEFT));
+        assert!(g.phase_time() < 200, "at {:?}", g.player().body.px());
+    }
+}
+
+fn shows(g: &Game, frames: std::ops::RangeInclusive<u16>) -> bool {
+    g.sprites()
+        .iter()
+        .any(|s| matches!(s.image, Image::Table(BOSS, f) if frames.contains(&f)))
+}
+
+#[test]
+fn the_floor_sinks_behind_arthur() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    let code = |g: &Game| {
+        let floor = g.broken_floor().unwrap();
+        floor.tile(g.level().front_tile(120, 47), 120, 47).code
+    };
+    let whole = code(&g);
+    let mut breaks = 0;
+    while g.phase_time() < 300 {
+        g.protect(9);
+        g.step(Input(0));
+        breaks += g
+            .events()
+            .iter()
+            .filter(|e| **e == Event::FloorBreaks)
+            .count();
+    }
+    assert!(breaks >= 3);
+    assert_ne!(code(&g), whole);
+    // Who goes back falls into the lava.
+    for _ in 0..200 {
+        g.protect(9);
+        g.step(Input(Input::LEFT));
+    }
+    assert!(!g.player().alive() || g.phase() != Phase::Play);
+}
+
+#[test]
+fn the_rays_hurt_arthur() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    let mut gathers = false;
+    for _ in 0..1500 {
+        g.step(Input(0));
+        gathers |= g.events().contains(&Event::RayGathers);
+        if g.events().contains(&Event::Hurt) {
+            assert!(gathers);
+            return;
+        }
+    }
+    panic!("nothing hit Arthur");
+}
+
+#[test]
+fn strong_rays_break_the_floor_until_arthur_starts_again() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    let whole = |g: &Game| g.broken_floor().unwrap().blocks().count();
+    let mut left = 0;
+    for _ in 0..8000 {
+        // Arthur stays on the rest of the floor, that is, where he already is.
+        g.protect(9);
+        g.step(Input(0));
+        if g.phase() != Phase::Play {
+            break;
+        }
+        left = whole(&g);
+    }
+    assert!(left < 12, "{left} pieces");
+    for _ in 0..2000 {
+        if g.phase() == Phase::Play && g.player().alive() {
+            break;
+        }
+        g.step(Input(0));
+    }
+    assert_eq!(whole(&g), 15);
+}
+
+#[test]
+fn the_last_boss_can_be_beaten() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    let (mut hits, mut mouth) = (0, false);
+    let mut won = None;
+    for t in 0..6000 {
+        let x = g.player().body.px().0;
+        let input = match 372 - x {
+            4.. => Input::RIGHT,
+            ..-3 => Input::LEFT,
+            _ if t % 12 == 0 => Input::UP | Input::FIRE,
+            _ => Input::UP,
+        };
+        g.protect(9);
+        g.step(Input(input));
+        assert!(g.player().alive(), "after {hits} hits");
+        hits += g.events().iter().filter(|e| **e == Event::BossHit).count();
+        mouth |= shows(&g, 34..=39);
+        if g.events().contains(&Event::LuciferDies) {
+            won = Some(t);
+            break;
+        }
+    }
+    println!("won after {won:?} frames, mouth {mouth}");
+    assert!(won.is_some() && hits >= 14, "{hits} hits");
+    let score = g.hud().score;
+    assert!(score >= 10_000);
+    // Then all goes dark, and the title comes back.
+    let clock = g.hud().seconds;
+    for _ in 0..278 {
+        g.step(Input(0));
+        assert_eq!((g.phase(), g.hud().seconds), (Phase::Play, clock));
+        assert!(g.player().alive());
+    }
+    for _ in 0..3 {
+        g.step(Input(0));
+    }
+    assert_eq!(g.phase(), Phase::Title);
+    assert!(g.hud().best >= score);
+}

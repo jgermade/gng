@@ -14,7 +14,7 @@ use crate::{
     stage1,
     stage2::{self, Sand},
     stage3::{self, Floor},
-    stage4, stage5,
+    stage4, stage5, stage6,
     tentacle::Tentacle,
     weapons::Shot,
     Image, Rng, Sprite, SCREEN_W,
@@ -116,6 +116,10 @@ pub enum Event {
     FlailFlies,
     DemonBreathes,
     MaggotFalls,
+    RayGathers,
+    RayFlies,
+    FloorBreaks,
+    LuciferDies,
     Clear,
     GameOver,
 }
@@ -166,6 +170,8 @@ pub struct Game {
     mirror: Option<Mirror>,
     double: Option<Double>,
     blocks: Vec<Block>,
+    /// Arthur is still running into the room of the last boss.
+    enters: bool,
     /// Solid boxes of the third stage, and its floor.
     walls: Vec<Block>,
     /// Boxes that kill whoever touches them.
@@ -245,6 +251,7 @@ impl Game {
             mirror: None,
             double: None,
             blocks: Vec::new(),
+            enters: false,
             walls: Vec::new(),
             floor: None,
             placements: Vec::new(),
@@ -421,6 +428,7 @@ impl Game {
         };
         self.bridge = None;
         self.boss = Boss::of_level(self.level_index);
+        self.enters = self.level_index == stage6::LEVEL;
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
         self.bats = 0;
@@ -624,6 +632,16 @@ impl Game {
         self.play(Input(input), Input::default());
     }
 
+    /// The floor of the last boss, which is not in the map.
+    pub fn broken_floor(&self) -> Option<&stage6::Floor> {
+        Some(self.boss.as_ref().and_then(Boss::lucifer)?.floor())
+    }
+
+    /// Frames since the death of the last boss.
+    pub fn last_boss_dead(&self) -> Option<u32> {
+        self.boss.as_ref().and_then(Boss::lucifer)?.dead()
+    }
+
     /// Whether the boss has left its key and nobody has taken it.
     pub fn key_waits(&self) -> bool {
         self.key_falls && self.phase == Phase::Play
@@ -710,6 +728,9 @@ impl Game {
             self.blocks.extend(stage4::shell());
         }
         self.blocks.extend(self.bridge.map(stage4::bridge));
+        if let Some(lucifer) = self.boss.as_ref().and_then(Boss::lucifer) {
+            self.blocks.extend(lucifer.floor().blocks());
+        }
         let (cx, cy) = self.camera;
         // One wall of the fifth stage stays while a titan of that room is alive.
         let guards = self.placements.iter().zip(&self.slots);
@@ -726,7 +747,13 @@ impl Game {
         }));
     }
 
-    fn step_player(&mut self, input: Input, pressed: Input) {
+    fn step_player(&mut self, mut input: Input, mut pressed: Input) {
+        self.enters &= self.player.body.px().0 < stage6::ENTRANCE;
+        if self.enters {
+            (input, pressed) = (Input(Input::RIGHT), Input::default());
+        } else if self.last_boss_dead().is_some() {
+            (input, pressed) = (Input::default(), Input::default());
+        }
         let terrain = Terrain {
             level: &self.level,
             blocks: &self.blocks,
@@ -795,7 +822,8 @@ impl Game {
             stage4::LEVEL => stage4::drown_height(x),
             _ => DROWN_Y,
         };
-        if y < drown_height && self.player.alive() {
+        // Nothing can happen to Arthur once the last boss is dead.
+        if y < drown_height && self.player.alive() && self.last_boss_dead().is_none() {
             self.player.die(&self.rom);
             self.events.push(Event::Die);
         }
@@ -1318,6 +1346,11 @@ impl Game {
         let spawned = world.spawned;
         self.actors.retain(|(a, _)| !a.remove);
         self.actors.extend(spawned.into_iter().map(|a| (a, None)));
+        if let Some(lucifer) = self.boss.as_ref().and_then(Boss::lucifer) {
+            if lucifer.dead() == Some(1) {
+                self.score += stage6::BOSS_POINTS;
+            }
+        }
     }
 
     fn step_shots(&mut self) {
@@ -1585,6 +1618,14 @@ impl Game {
             return;
         }
         if self.is_exploration() || !self.player.alive() {
+            return;
+        }
+        if let Some(dead) = self.last_boss_dead() {
+            // The game ends when all is dark.
+            if dead >= boss::lucifer::DIES {
+                self.events.push(Event::Blackout);
+                self.quit();
+            }
             return;
         }
         self.clock = self.clock.saturating_sub(1);

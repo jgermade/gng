@@ -228,8 +228,10 @@ fn the_fly_leaves_a_key() {
         }
     }
     assert!(g.door_open().is_some(), "no key");
-    for _ in 0..400 {
+    // Until there is a second loop, the last boss comes next.
+    assert_eq!(g.next_level(), Some(9));
+    for _ in 0..900 {
         g.step(Input(0));
     }
-    assert!(g.left() && g.next_level().is_none());
+    assert_eq!(g.level_index(), 9);
 }

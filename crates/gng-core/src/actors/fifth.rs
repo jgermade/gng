@@ -229,6 +229,10 @@ impl Actor {
                 self.body.advance();
             }
             Kind::Fog => self.fog(w),
+            Kind::Soul => {
+                self.cycle(0, 3, 6);
+                self.body.advance();
+            }
             Kind::Maggot => {
                 self.cycle(0, 3, 4);
                 self.body.advance();
@@ -463,6 +467,7 @@ impl Actor {
             Kind::Flail { .. } => table::FLAIL,
             Kind::Flare { .. } => table::FLARE,
             Kind::Maggot => table::MAGGOT,
+            Kind::Soul => crate::boss::lucifer::SOUL_TABLE,
             _ => return None,
         };
         let (x, y) = self.body.px();

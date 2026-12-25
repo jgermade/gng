@@ -28,6 +28,10 @@ const SPRITE_PALETTES: u32 = 0x8_6E00;
 const CRYSTAL_LEVEL: usize = 5;
 const CRYSTAL_PALETTES: u32 = 0x3D42;
 const CRYSTAL_SPRITES: [usize; 4] = [4, 23, 26, 27];
+/// The last level has its own colors for all sprites.
+const LAST_LEVEL: usize = 9;
+const LAST_PALETTES: u32 = 0x3DE2;
+const LAST_COUNT: usize = 31;
 const SHAPES: u32 = 0x1_492A;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +152,11 @@ impl Level {
                 if index == CRYSTAL_LEVEL {
                     for (i, palette) in (0..).zip(CRYSTAL_SPRITES) {
                         palettes[palette] = rom.palette(CRYSTAL_PALETTES + i * 0x20);
+                    }
+                }
+                if index == LAST_LEVEL {
+                    for (i, palette) in (0..).zip(&mut palettes[..LAST_COUNT]) {
+                        *palette = rom.palette(LAST_PALETTES + i * 0x20);
                     }
                 }
                 palettes

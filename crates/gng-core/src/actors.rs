@@ -343,6 +343,8 @@ pub enum Kind {
     Fog,
     /// What the boss lays.
     Maggot,
+    /// Leaves the last boss when he dies. It does nothing.
+    Soul,
 }
 
 #[derive(Debug, Clone)]
@@ -524,7 +526,7 @@ impl Actor {
         }
     }
 
-    fn moving(mut self, vx: i32, vy: i32) -> Self {
+    pub fn moving(mut self, vx: i32, vy: i32) -> Self {
         self.body.vx = vx;
         self.body.vy = vy;
         self

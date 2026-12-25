@@ -3,6 +3,7 @@
 mod cloud;
 mod fly;
 mod lion;
+pub mod lucifer;
 mod shell;
 mod shielder;
 
@@ -11,6 +12,7 @@ use cloud::Cloud;
 use fly::Fly;
 use gng_rom::sprite::Bounds;
 use lion::Lion;
+use lucifer::Lucifer;
 use shell::Shell;
 use shielder::Shielder;
 
@@ -23,6 +25,7 @@ pub enum Boss {
     Cloud(Cloud),
     Shell(Shell),
     Fly(Fly),
+    Lucifer(Box<Lucifer>),
 }
 
 impl Boss {
@@ -34,6 +37,7 @@ impl Boss {
             3 => Some(Self::Cloud(Cloud::new())),
             crate::stage4::LEVEL => Some(Self::Shell(Shell::new())),
             crate::stage5::LEVEL => Some(Self::Fly(Fly::new())),
+            crate::stage6::LEVEL => Some(Self::Lucifer(Box::new(Lucifer::new()))),
             _ => None,
         }
     }
@@ -45,6 +49,7 @@ impl Boss {
             Self::Cloud(b) => b.step(w),
             Self::Shell(b) => b.step(w),
             Self::Fly(b) => b.step(w),
+            Self::Lucifer(b) => b.step(w),
         }
     }
 
@@ -56,6 +61,7 @@ impl Boss {
             Self::Cloud(b) => b.defeated(),
             Self::Shell(b) => b.defeated(),
             Self::Fly(b) => b.defeated(),
+            Self::Lucifer(b) => b.defeated(),
         }
     }
 
@@ -66,6 +72,7 @@ impl Boss {
             Self::Cloud(b) => b.position(),
             Self::Shell(b) => b.position(),
             Self::Fly(b) => b.position(),
+            Self::Lucifer(b) => b.position(),
         }
     }
 
@@ -77,6 +84,7 @@ impl Boss {
             Self::Cloud(b) => b.struck(at, shot, power),
             Self::Shell(b) => b.struck(at, shot, power),
             Self::Fly(b) => b.struck(at, shot, power),
+            Self::Lucifer(b) => b.struck(at, shot, power),
         }
     }
 
@@ -87,6 +95,7 @@ impl Boss {
             Self::Cloud(b) => b.harms(at, hurt),
             Self::Shell(b) => b.harms(at, hurt),
             Self::Fly(b) => b.harms(at, hurt),
+            Self::Lucifer(b) => b.harms(at, hurt),
         }
     }
 
@@ -98,6 +107,14 @@ impl Boss {
         }
     }
 
+    /// The last boss, who breaks the floor.
+    pub fn lucifer(&self) -> Option<&Lucifer> {
+        match self {
+            Self::Lucifer(lucifer) => Some(lucifer),
+            _ => None,
+        }
+    }
+
     pub fn sprites(&self, out: &mut Vec<Sprite>) {
         match self {
             Self::Shielder(b) => b.sprites(out),
@@ -105,6 +122,7 @@ impl Boss {
             Self::Cloud(b) => b.sprites(out),
             Self::Shell(b) => b.sprites(out),
             Self::Fly(b) => b.sprites(out),
+            Self::Lucifer(b) => b.sprites(out),
         }
     }
 }

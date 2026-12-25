@@ -35,6 +35,7 @@ export function card(slot, kept, playing) {
   made.dataset.slot = slot;
   const name = make('p', 'name', slot === AUTO ? 'Last game' : `Slot ${slot}`);
   made.ariaLabel = name.textContent;
+  if (slot === AUTO) made.classList.add('last');
   const picture = make('div', 'picture');
   const actions = make('div', 'do');
   if (!kept) {
@@ -58,7 +59,7 @@ export function card(slot, kept, playing) {
     chip('lives', '♥\uFE0E', 'Lives', `${kept.lives ?? 0}`),
     chip('points', '★\uFE0E', 'Points', kept.score.toLocaleString('en')),
   );
-  actions.append(button('load', slot, 'Load', playing ? 'The current game is lost if it is not saved.' : `Goes on with ${nameOf(slot)}, where you left it.`));
+  actions.append(button('load', slot, slot === AUTO ? 'Continue' : 'Load', playing ? 'The current game is lost if it is not saved.' : slot === AUTO ? 'Goes on where you left it.' : `Goes on with slot ${slot}.`));
   if (playing) actions.append(button('save', slot, 'Save', `Takes the place of slot ${slot}.`));
   made.append(picture, name, make('p', 'when', DATE.format(kept.when)), chips, actions);
   return made;

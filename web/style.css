@@ -135,6 +135,9 @@ canvas:focus-visible { outline: none; }
 #sheet:has(#saves-page:not([hidden])) { width: min(100%, 66em); }
 #slots { display: grid; grid-template-columns: repeat(var(--cards, 5), minmax(0, min(11.5em, 33vh))); justify-content: center; gap: .8em; padding: .5em; font-size: .85em; }
 .card { display: grid; gap: .35em; align-content: start; padding: .5em; border-radius: .5em; background: #2b2620; transition: translate .12s; }
+/* The last game is not a slot: it is apart from them. */
+#slots:has(.last) { padding-left: 1.2em; }
+.last { position: relative; left: -.7em; box-shadow: 0 0 0 2px var(--accent); }
 .card.empty { background: #2b262090; }
 .card:focus-within { translate: 0 -.2em; outline: 3px solid var(--ink); background: #3a3329; }
 .picture { position: relative; aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: .25em; overflow: hidden; background: linear-gradient(#3a3142, #14100c); color: var(--dim); }
@@ -156,9 +159,12 @@ canvas:focus-visible { outline: none; }
 /* The buttons are at the same height, with or without a game. */
 .card { grid-template-rows: auto auto 1fr; }
 .card:not(.empty) { grid-template-rows: none; }
-@media (pointer: coarse) { #menu .card button { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } }
+@media (pointer: coarse) { #menu .card button { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } .tag { top: auto; bottom: .3em; } }
 @media (max-width: 40rem) {
   #slots { grid-template-columns: repeat(2, minmax(0, 11.5em)); }
+  .card.last { grid-column: 1 / -1; grid-template: auto auto auto 1fr / 1fr 1fr; column-gap: .8em; left: 0; margin-bottom: .4em; }
+  #slots:has(.last) { padding-left: .5em; }
+  .last .picture { grid-row: 1 / -1; align-self: center; }
 }
 #menu footer { display: grid; justify-items: center; align-content: end; gap: .3rem; min-height: 4.6em; text-align: center; }
 #note { margin: 0; font-style: italic; font-weight: 500; color: #c9bfa8; }

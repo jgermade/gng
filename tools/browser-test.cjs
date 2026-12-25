@@ -309,8 +309,17 @@ async function testPhone(browser, url, errors) {
     await shot('menu-back');
     await press('Enter');
     assert(!await menuShown(), 'and goes on');
+    const slots = () => page.evaluate(() => {
+      const { auto, ...slots } = JSON.parse(localStorage.getItem('gng-saves'));
+      return { auto: auto.when, slots: JSON.stringify(slots) };
+    });
+    const earlier = await slots();
+    await page.waitForTimeout(300);
     await press('Escape');
     assert(await page.isVisible('#resume'));
+    const later = await slots();
+    assert(later.auto > earlier.auto, 'the last game is saved by itself');
+    assert.strictEqual(later.slots, earlier.slots, 'and the slots never are');
     await page.click('[data-page="controls-page"]');
     assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'X', 'the keys are remembered');
     await page.click('#reset-keys');

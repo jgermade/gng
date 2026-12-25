@@ -2,7 +2,7 @@
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
 use gng_core::{Game, Input, Phase};
-use gng_render::{Frame, WIDTH};
+use gng_render::{Frame, HEIGHT, WIDTH};
 use gng_rom::Rom;
 
 fn game() -> Option<Game> {
@@ -262,4 +262,71 @@ fn the_games_that_play_themselves_do_not_change() {
         assert_eq!(place(&narrow), place(&wide), "frame {t}");
     }
     assert_eq!(narrow.phase(), Phase::Demo);
+}
+
+#[test]
+fn the_scenes_of_one_screen_fill_a_wide_one() {
+    let (Some(mut narrow), Some(mut wide)) = (game(), game()) else {
+        return;
+    };
+    wide.set_width(640);
+    let side = (640 - WIDTH) / 2;
+    // The castle, the farewell, the woods, and the opening scene with the demon.
+    let story = [300, 850, 1400].map(|t| (Phase::Story, t));
+    let intro = [40, 300, 600].map(|t| (Phase::Intro, t));
+    for (phase, time) in story.into_iter().chain(intro) {
+        let mut pictures = Vec::new();
+        for g in [&mut narrow, &mut wide] {
+            if phase == Phase::Story && g.phase() != phase {
+                g.tell_story();
+            } else if phase == Phase::Intro && g.phase() != phase {
+                g.quit();
+                g.step(Input(0));
+                g.step(Input(Input::START));
+            }
+            while g.phase_time() < time {
+                g.step(Input(0));
+            }
+            assert_eq!(g.phase(), phase);
+            let mut frame = Frame::default();
+            frame.draw(g);
+            pictures.push(frame);
+        }
+        let (mut left, mut right) = (0, 0);
+        for y in 0..HEIGHT {
+            let line = &pictures[1].pixels.as_chunks::<4>().0[y * 640..][..640];
+            let old = &pictures[0].pixels.as_chunks::<4>().0[y * WIDTH..][..WIDTH];
+            assert!(line[side..side + WIDTH] == *old, "{phase:?} {time}, {y}");
+            let lit = |p: &[[u8; 4]]| p.iter().filter(|p| p[..3] != [0; 3]).count();
+            left += lit(&line[..side]);
+            right += lit(&line[side + WIDTH..]);
+        }
+        // The demon is mostly night.
+        let least = if time == 600 { 500 } else { 5_000 };
+        assert!(left > least && right > least, "{phase:?} {time}");
+    }
+}
+
+#[test]
+fn who_comes_from_the_side_is_seen_before_in_a_wide_screen() {
+    let Some(mut game) = game() else { return };
+    game.set_width(640);
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    // The horse, Arthur and his hand go at two pixels per frame, and appear out of the picture.
+    let riders = |g: &Game| {
+        let view = g.intro_view()?;
+        let left = |s: &gng_core::Sprite| ((588..=602).contains(&s.y) && s.x < 100).then_some(s.x);
+        view.sprites.iter().filter_map(left).min()
+    };
+    while riders(&game).is_none() {
+        game.step(Input(0));
+    }
+    let first = riders(&game).unwrap();
+    assert!(first < -128, "appears at {first}");
+    for i in 1..60 {
+        game.step(Input(0));
+        let now = riders(&game).unwrap();
+        assert!((now - first - 2 * i).abs() <= 48, "frame {i}: {now}");
+    }
 }

@@ -31,6 +31,9 @@ held sideways. iPhones only do that when the page is opened from the home screen
 The menu also has two options that the original does not: a wide screen, on by default, that shows
 more of the stage at the sides, and soft edges, that round the steps of the outlines.
 
+The game is saved by itself while it is played, and waits in the menu the next time the page is
+opened. The menu also has five slots to save it at will.
+
 ## Documentation
 
 - [`STACK.md`](STACK.md) — architecture, commands and rules specific to this project.

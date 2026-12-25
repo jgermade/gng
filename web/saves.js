@@ -1,0 +1,43 @@
+// Saved games: one that is kept by itself, and the slots of the player. They are short, so they
+// go where the page can write at once, even while it is being closed.
+
+const NAME = 'gng-saves';
+const AUTO = 'auto';
+
+function read() {
+  try { return JSON.parse(localStorage.getItem(NAME)) ?? {}; } catch { return {}; }
+}
+
+function write(saves) {
+  try { localStorage.setItem(NAME, JSON.stringify(saves)); return true; } catch { return false; }
+}
+
+const pack = (bytes) => btoa(bytes.reduce((text, byte) => text + String.fromCharCode(byte), ''));
+const unpack = (text) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
+
+/** Saves the game of the engine in a slot. Returns whether it could. */
+export function save(game, slot) {
+  const bytes = game.save();
+  if (!bytes) return false;
+  return write({ ...read(), [slot]: { game: pack(bytes), when: Date.now(), stage: game.stage(), score: game.score() } });
+}
+
+/** What is in a slot, without the game: `when`, `stage` and `score`. */
+export function look(slot) { return read()[slot] ?? null; }
+
+/** Goes on with the game of a slot. Returns the sounds to play then, or null if there is no game. */
+export function load(game, slot) {
+  try {
+    const kept = read()[slot];
+    return kept ? game.restore(unpack(kept.game)) : null;
+  } catch { return null; }
+}
+
+/** Keeps the game that is played. Once it is over nothing is kept. */
+export function saveAlone(game) {
+  if (save(game, AUTO)) return;
+  const { [AUTO]: old, ...others } = read();
+  if (old && !game.save()) write(others);
+}
+
+export const loadAlone = (game) => load(game, AUTO);

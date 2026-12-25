@@ -247,7 +247,7 @@ async function testPhone(browser, url, errors) {
     await shot('menu');
     await page.waitForTimeout(300);
     assert.deepStrictEqual(await screen(), paused, 'the menu stops the game');
-    await press('ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
+    await press('ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
     assert.strictEqual(await focused(), 'shape', 'the page of the picture opens');
     const ratio = () => page.evaluate(() => {
       const box = document.getElementById('screen').getBoundingClientRect();
@@ -303,12 +303,47 @@ async function testPhone(browser, url, errors) {
     assert(await menuShown(), 'Escape only cancels the change');
     await page.reload();
     await page.waitForSelector('#game:not([hidden])', { timeout: 5000 });
-    await press('Escape');
+    assert(await menuShown(), 'the game that was played waits in the menu');
+    assert.match(await page.textContent('#note'), /where you left it/);
+    await shot('menu-back');
     await page.click('[data-page="controls-page"]');
     assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'X', 'the keys are remembered');
     await page.click('#reset-keys');
     assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'Z');
+    await press('Escape');
+
+    // Saved games. A slot brings back the same picture, now and another day.
+    await page.click('[data-page="saves-page"]');
+    assert.strictEqual(await page.textContent('#slot-row b'), '1 · Empty');
+    await page.click('#load-slot');
+    assert.match(await page.textContent('#note'), /no game/);
+    await page.click('#save-slot');
+    assert.strictEqual(await page.textContent('#slot-row b'), '1 · Stage 1');
+    const savedAt = await screen();
+    await press('ArrowUp');
+    await shot('menu-saves');
     await press('Escape', 'Escape');
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(800);
+    await page.keyboard.up('ArrowRight');
+    await press('Escape');
+    await page.click('#restart');
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.waitForSelector('#game:not([hidden])', { timeout: 5000 });
+    assert(!await menuShown(), 'a game that was left does not come back');
+    await press('Escape');
+    await page.click('[data-page="saves-page"]');
+    // Only the first frame can be compared, so the page is stopped there.
+    await page.evaluate(() => {
+      const loaded = document.getElementById('load-slot');
+      loaded.addEventListener('click', () => document.getElementById('open-menu').click(), { once: true });
+    });
+    await page.click('#load-slot');
+    assert.deepStrictEqual(await screen(), savedAt, 'the slot brings the same picture');
+    await press('Escape');
+    await page.waitForTimeout(500);
+    assert.notStrictEqual((await screen()).sum, savedAt.sum, 'and the game goes on');
 
     // The set is a file of this browser. One that an older version kept elsewhere is moved there.
     const size = fs.statSync(process.env.GNG_ROM).size;

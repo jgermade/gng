@@ -36,6 +36,21 @@ export async function loadEngine(url) {
       bytes(at, ranking.length).set(ranking);
       wasm.ranking_load();
     },
+    /** The current game, as bytes to keep, or null if nobody plays. */
+    save() {
+      const length = wasm.save();
+      return length ? bytes(wasm.upload_ptr(), length).slice() : null;
+    },
+    /** Goes on with a saved game. Returns the sounds to play then, or null if it is not one. */
+    restore(saved) {
+      const at = wasm.upload_buffer(saved.length);
+      bytes(at, saved.length).set(saved);
+      const count = wasm.restore();
+      return count ? [...bytes(wasm.sounds_ptr(), count)] : null;
+    },
+    /** Number of the stage, from 1, and the points. */
+    stage() { return wasm.stage(); },
+    score() { return wasm.score(); },
     /** Whether the title, or the book of "CONTINUE", is shown: both wait for the start button. */
     waitsForStart() { return wasm.waits_for_start() === 1; },
     /** Asks for another width of the picture, and returns the one that it takes. */

@@ -19,10 +19,12 @@ const PAD = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2,
 // Milliseconds until a direction repeats, and between repetitions.
 const REPEAT_AFTER = 400;
 const REPEAT_EACH = 120;
+const SLOTS = [1, 2, 3, 4, 5];
 
 /**
  * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
- * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()` and `touch`, the editor of the controls on the screen.
+ * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()`,
+ * `saves` with `look(slot)`, `save(slot)` and `load(slot)`, and `touch`, the editor of the controls on the screen.
  */
 export function createMenu(game) {
   const root = document.documentElement;
@@ -45,9 +47,39 @@ export function createMenu(game) {
     game.setVolume(settings.volume);
     for (const name of [...PICTURE, 'volume']) $(name).value = settings[name];
     $('fullscreen').value = document.fullscreenElement ? 'on' : '';
+    showValues();
+  }
+
+  function showValues() {
     for (const row of menu.querySelectorAll('.option')) {
       row.querySelector('b').textContent = row.querySelector('select').selectedOptions[0]?.text ?? '';
     }
+  }
+
+  function showSlots() {
+    const date = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    const slot = $('slot').value || '1';
+    $('slot').replaceChildren(...SLOTS.map((n) => {
+      const kept = game.saves.look(n);
+      return new Option(`${n} · ${kept ? `Stage ${kept.stage}` : 'Empty'}`, n);
+    }));
+    $('slot').value = slot;
+    const kept = game.saves.look(slot);
+    $('slot-row').dataset.note = kept
+      ? `${kept.score.toLocaleString('en')} points, ${date.format(kept.when)}`
+      : 'The game is also saved by itself while you play.';
+    showValues();
+  }
+
+  function saveSlot() {
+    const saved = game.saves.save($('slot').value);
+    showSlots();
+    say(saved ? 'Saved.' : 'There is no game to save now.');
+  }
+
+  function loadSlot() {
+    if (game.saves.load($('slot').value)) close();
+    else say('There is no game in this slot.');
   }
 
   function showKeys() {
@@ -112,19 +144,24 @@ export function createMenu(game) {
     for (const page of menu.querySelectorAll('.page')) page.hidden = page.id !== id;
     $('menu-title').textContent = $(id).dataset.title;
     if (id === 'controls-page') showKeys();
+    if (id === 'saves-page') showSlots();
     $('sheet').scrollTop = 0;
     (from ? $(id).querySelector(`[data-page="${from}"]`) : places()[0]).focus();
     showNote();
   }
 
-  function open() {
+  /** `text` is something to say, if there is. */
+  function open(text = '') {
     if (!game.started() || !menu.hidden || game.touch.isOpen()) return;
     menu.hidden = false;
     root.classList.add('paused');
     game.pause(true);
     apply();
     openPage('main-page');
+    if (text) say(text);
   }
+
+  function say(text) { message = text; showNote(); }
 
   function close() {
     menu.hidden = true;
@@ -274,8 +311,11 @@ export function createMenu(game) {
   for (const button of menu.querySelectorAll('[data-page]')) {
     button.addEventListener('click', () => openPage(button.dataset.page));
   }
-  $('open-menu').addEventListener('click', open);
+  $('open-menu').addEventListener('click', () => open());
   $('resume').addEventListener('click', close);
+  $('slot').addEventListener('change', () => { message = ''; showSlots(); showNote(); });
+  $('save-slot').addEventListener('click', saveSlot);
+  $('load-slot').addEventListener('click', loadSlot);
   $('restart').addEventListener('click', () => { game.restart(); close(); });
   $('edit-touch').hidden = !matchMedia('(pointer: coarse)').matches;
   $('edit-touch').addEventListener('click', () => {
@@ -288,9 +328,10 @@ export function createMenu(game) {
   apply();
 
   return {
+    open,
     close,
     /** Says something that went wrong. */
-    say(text) { message = text; showNote(); },
+    say,
     /** Reads the gamepads, once per frame. Directions repeat while they are held. */
     watch(now) {
       const pressed = {};

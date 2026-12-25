@@ -5,10 +5,13 @@ import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
+import { load, loadAlone, look, save, saveAlone } from './saves.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
 const FRAME_MS = 1000 / 60;
+/** Milliseconds between the times that the game is kept while it is played. */
+const SAVE_EACH = 5000;
 const $ = (id) => document.getElementById(id);
 
 const engine = loadEngine('gng.wasm');
@@ -30,12 +33,19 @@ const menu = createMenu({
   waitsForStart: () => game.waitsForStart(),
   pause(on) {
     paused = on;
+    if (on) saveAlone(game);
     input.release();
     audio?.pause(on);
   },
   restart() {
     game.restart();
     audio?.silence();
+    saveAlone(game);
+  },
+  saves: {
+    look,
+    save: (slot) => save(game, slot),
+    load: (slot) => goOn(load(game, slot)),
   },
   applyPicture: picture.apply,
   setVolume(percent) { audio?.setVolume(percent); },
@@ -45,9 +55,24 @@ const menu = createMenu({
 
 followOrientation(() => game !== null);
 
+/** After a saved game is loaded, with its sounds. Returns whether there was one. */
+function goOn(sounds) {
+  if (!sounds) return false;
+  audio?.silence();
+  audio?.play(sounds);
+  // It was saved with the width of its window.
+  picture.apply();
+  saveAlone(game);
+  return true;
+}
+
+// The last chance before the page is closed, also in phones.
+addEventListener('pagehide', () => { if (game) saveAlone(game); });
+
 function run() {
   let last = performance.now();
   let pending = 0;
+  let saved = last;
   const tick = (now) => {
     requestAnimationFrame(tick);
     menu.watch(now);
@@ -66,6 +91,10 @@ function run() {
     if (stepped) {
       $('start').hidden = !game.waitsForStart();
       picture.draw();
+      if (now - saved >= SAVE_EACH) {
+        saved = now;
+        saveAlone(game);
+      }
       const best = game.ranking();
       if (String(best) !== ranking) {
         ranking = String(best);
@@ -86,6 +115,7 @@ async function start(bytes) {
   if (game) {
     // Every set that is accepted has the same sound.
     audio?.silence();
+    goOn(loadAlone(game));
     menu.close();
     return;
   }
@@ -98,6 +128,7 @@ async function start(bytes) {
   touch.apply();
   $('screen').focus();
   run();
+  if (goOn(loadAlone(game))) menu.open('Your game is where you left it.');
 }
 
 async function pick(file) {

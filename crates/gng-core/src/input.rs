@@ -10,6 +10,7 @@ impl Input {
     pub const FIRE: u8 = 16;
     pub const JUMP: u8 = 32;
     pub const START: u8 = 64;
+    pub(crate) const ALL: u8 = 0x7F;
 
     pub fn held(self, button: u8) -> bool {
         self.0 & button != 0

@@ -1,6 +1,6 @@
 //! The story before the title, whose pictures are in the level with the map of the world.
 
-use crate::{dim, shade, Frame, WIDTH};
+use crate::{dim, scenery, shade, Frame, WIDTH};
 use gng_core::{Game, StoryPlace, CASTLE_CAMERA, WOODS_CAMERA};
 use gng_rom::{level::Tile, Palette};
 
@@ -34,11 +34,12 @@ impl Frame {
             StoryPlace::Woods => WOODS_CAMERA,
         };
         dim(&mut palettes, view.light);
+        self.surround();
         self.layer(
             camera,
             16,
             &palettes,
-            |x, y| world.front_tile(x, y),
+            |x, y| scenery::front_tile(world, camera.0, x, y),
             |c, r| rom.tile16_row(c, r),
         );
         let mut palettes = world.sprite_palettes;

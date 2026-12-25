@@ -105,6 +105,25 @@ fn animation(rom: &Rom, mut at: u32, mut time: u32, image: fn(u32) -> Image) -> 
     image(at)
 }
 
+/// The same for who comes from the side, before that first one too: the circle goes on back.
+fn wandering(rom: &Rom, first: u32, time: i32, image: fn(u32) -> Image) -> Image {
+    if time >= 0 {
+        return animation(rom, first, time as u32, image);
+    }
+    let painted = matches!(image(first), Image::Painted(_));
+    let (mut at, mut length) = (first, 0);
+    // More than there are in any circle.
+    for _ in 0..32 {
+        let (duration, next) = rom.next_figure(at, painted);
+        length += duration as i32;
+        at = next;
+        if at == first && length > 0 {
+            return animation(rom, first, time.rem_euclid(length) as u32, image);
+        }
+    }
+    image(first)
+}
+
 /// Side of a heart, which goes from 184 to 200 and back.
 fn zigzag(time: u32) -> i32 {
     match time % 32 {
@@ -150,9 +169,9 @@ fn castle(rom: &Rom, time: u32, add: &mut impl FnMut(i32, i32, Image)) {
     }
 }
 
-fn farewell(rom: &Rom, time: u32, add: &mut impl FnMut(i32, i32, Image)) {
+fn farewell(rom: &Rom, time: u32, more: i32, add: &mut impl FnMut(i32, i32, Image)) {
     add(720, 72, Image::Figure(0x6_6116));
-    if (HORSE..=HORSE_GONE).contains(&time) {
+    if (HORSE..=HORSE_GONE + more as u32 / 3).contains(&time) {
         let ridden = time.saturating_sub(RIDES);
         let image = animation(rom, 0x6_64C8, ridden, Image::Painted);
         add(592 - 3 * ridden as i32, 64, image);
@@ -183,7 +202,7 @@ fn monster(rom: &Rom, which: u32, time: u32) -> (i32, i32) {
     )
 }
 
-fn raid(rom: &Rom, time: u32, add: &mut impl FnMut(i32, i32, Image)) {
+fn raid(rom: &Rom, time: u32, more: i32, add: &mut impl FnMut(i32, i32, Image)) {
     // Things are not drawn when they come, but a frame later.
     let age = |first: u32, each: u32, i: u32| {
         let age = time.checked_sub(first + each * i)?;
@@ -199,17 +218,16 @@ fn raid(rom: &Rom, time: u32, add: &mut impl FnMut(i32, i32, Image)) {
         }
     }
     let villager = |i: usize, add: &mut dyn FnMut(i32, i32, Image)| {
-        let Some(age) = age(VILLAGERS, VILLAGER_EACH, i as u32) else {
-            return;
-        };
+        let age = time as i32 - (VILLAGERS + VILLAGER_EACH * i as u32) as i32;
         let runner = RUNNERS[i];
         let speed = RUNNER_SPEEDS + 4 * runner as u32;
         let speed = i32::from(rom.i16(speed)) * 256;
         // Who takes the place of another one also takes the fraction of the pixel where it was.
         let from = 768 * 256 + if i < REUSED { 0 } else { 224 };
-        let x = (from + ((age as i32 * speed) >> 8)) >> 8;
-        if x > GONE {
-            let image = animation(rom, RUNNER_FIGURES[runner], age, Image::Figure);
+        let x = (from + ((age * speed) >> 8)) >> 8;
+        let comes = age > 0 || x <= 768 + more && more > 0;
+        if comes && x > GONE - more {
+            let image = wandering(rom, RUNNER_FIGURES[runner], age, Image::Figure);
             add(x, 64, image);
         }
     };
@@ -217,18 +235,19 @@ fn raid(rom: &Rom, time: u32, add: &mut impl FnMut(i32, i32, Image)) {
     for i in [0, 1, 3, 6, 12, 10] {
         villager(i, add);
     }
-    if (RETURN..=RETURN_ENDS).contains(&time) {
-        let ridden = time - RETURN;
-        let image = animation(rom, 0x6_62EC, ridden, Image::Painted);
-        add(RETURNS_FROM + 4 * ridden as i32, 64, image);
+    if (RETURN - more as u32 / 4..=RETURN_ENDS).contains(&time) {
+        let ridden = time as i32 - RETURN as i32;
+        let image = wandering(rom, 0x6_62EC, ridden, Image::Painted);
+        add(RETURNS_FROM + 4 * ridden, 64, image);
     }
     for i in [2, 4, 5, 7, 11, 8, 9] {
         villager(i, add);
     }
 }
 
-/// What the story shows, or nothing while the screen is black.
-pub fn view(rom: &Rom, time: u32) -> Option<View> {
+/// What the story shows, or nothing while the screen is black. `more` pixels are seen at each side
+/// of the original screen: who comes from there comes before, and who leaves is seen for longer.
+pub fn view(rom: &Rom, time: u32, more: i32) -> Option<View> {
     let degrees = |since: u32, each: u32| (time - since) / each;
     let (place, light) = match time {
         t if CASTLE.contains(&t) => (
@@ -277,8 +296,8 @@ pub fn view(rom: &Rom, time: u32) -> Option<View> {
     // Things are drawn a frame after they move.
     match place {
         Place::Castle => castle(rom, time - 1, &mut add),
-        Place::Memory if (656..1017).contains(&time) => farewell(rom, time - 1, &mut add),
-        Place::Woods => raid(rom, time - 1, &mut add),
+        Place::Memory if (656..1017).contains(&time) => farewell(rom, time - 1, more, &mut add),
+        Place::Woods => raid(rom, time - 1, more, &mut add),
         _ => {}
     }
     Some(View {

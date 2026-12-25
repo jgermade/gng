@@ -2,6 +2,7 @@
 
 mod hud;
 mod over;
+mod scenery;
 mod soft;
 mod story;
 mod title;
@@ -9,7 +10,7 @@ mod town;
 
 use gng_core::{
     advice::TILE, stage6, Background, EndingView, Game, Image, ParadeView, Phase, Sprite,
-    COUPLE_CAMERA, DEMON_CAMERA, ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
+    COUPLE_CAMERA, DEMON_CAMERA, ENDING_CAMERA, FACE_CAMERA, GARDEN_CAMERA, INTRO_CAMERA, LIGHT,
 };
 use gng_rom::{
     level::{Tile, LEVEL_COUNT},
@@ -102,6 +103,12 @@ impl Frame {
         self.window = (0, self.width as i32);
     }
 
+    /// Draws everywhere, with the original screen in the middle.
+    fn surround(&mut self) {
+        self.center();
+        self.spread(self.origin);
+    }
+
     /// Puts the layers together in `pixels`.
     fn finish(&mut self) {
         let layers = &self.layers[..self.count];
@@ -140,12 +147,11 @@ impl Frame {
         }
     }
 
-    /// Covers a part of the original screen with black.
+    /// Covers a part of the picture with black.
     fn cover(&mut self, columns: std::ops::Range<usize>, lines: std::ops::Range<usize>) {
         let black = u32::from_be_bytes([self.element, 0, 0, 0]);
-        let left = self.origin as usize;
         for y in lines {
-            let from = y * self.width + left;
+            let from = y * self.width;
             self.layers[self.count - 1][from + columns.start..from + columns.end].fill(black);
         }
     }
@@ -319,6 +325,7 @@ impl Frame {
             return;
         };
         let (rom, world, camera) = (game.rom(), game.world(), INTRO_CAMERA);
+        self.surround();
         match view.background {
             Background::Garden => {
                 let mut palettes = world.front_palettes;
@@ -327,7 +334,7 @@ impl Frame {
                     camera,
                     16,
                     &palettes,
-                    |x, y| world.front_tile(x, y),
+                    |x, y| scenery::front_tile(world, camera.0, x, y),
                     |c, r| rom.tile16_row(c, r),
                 );
             }
@@ -340,7 +347,10 @@ impl Frame {
                     DEMON_CAMERA,
                     8,
                     &palettes,
-                    |x, y| Level::text_tile(rom, index, x, y),
+                    |x, y| {
+                        let (x, y) = scenery::wings(DEMON_CAMERA.0, x, y);
+                        Level::text_tile(rom, index, x, y)
+                    },
                     |c, r| rom.tile8_row(c, r),
                 );
             }
@@ -353,6 +363,7 @@ impl Frame {
     /// The scenes after the last boss.
     fn ending(&mut self, game: &Game) {
         let (rom, level) = (game.rom(), game.level());
+        self.surround();
         match game.ending_view() {
             None => {}
             Some(EndingView::Scene {
@@ -398,7 +409,10 @@ impl Frame {
                     FACE_CAMERA,
                     8,
                     &palettes,
-                    |x, y| Level::text_tile(rom, index, x, y),
+                    |x, y| {
+                        let (x, y) = scenery::wings(FACE_CAMERA.0, x, y);
+                        Level::text_tile(rom, index, x, y)
+                    },
                     |c, r| rom.tile8_row(c, r),
                 );
             }
@@ -409,6 +423,7 @@ impl Frame {
     fn advice(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
         let view = game.advice_view();
+        self.spread(camera.0 - game.view().0);
         let mut palettes = level.front_palettes;
         dim(&mut palettes, view.place);
         self.layer(
@@ -450,6 +465,7 @@ impl Frame {
 
     /// What is over a scene of the parade: the weapon, and then a frame and a name.
     fn parade(&mut self, game: &Game, view: &ParadeView) {
+        self.center();
         if !view.framed {
             // Nobody plays the scene of the princess.
             if !game.is_exploration() {
@@ -459,8 +475,8 @@ impl Frame {
         }
         self.next_layer();
         self.cover(0..FRAME.0, 0..HEIGHT);
-        self.cover(WIDTH - FRAME.0..WIDTH, 0..HEIGHT);
-        self.cover(0..WIDTH, HEIGHT - FRAME.1..HEIGHT);
+        self.cover(self.width - FRAME.0..self.width, 0..HEIGHT);
+        self.cover(0..self.width, HEIGHT - FRAME.1..HEIGHT);
         self.message(game.rom(), &view.name, &game.level().text_palettes);
     }
 
@@ -526,15 +542,15 @@ impl Frame {
             },
             _ => None,
         };
-        if parade.is_none() {
+        // The princess walks in the garden of the opening scene.
+        let garden = parade.is_some() && camera == GARDEN_CAMERA;
+        if garden {
+            self.surround();
+        } else {
             self.spread(camera.0 - game.view().0);
         }
         // How much more than the original screen is seen at the right.
-        let right = if parade.is_some() {
-            0
-        } else {
-            self.width as i32 - self.origin - WIDTH as i32
-        };
+        let right = self.width as i32 - self.origin - WIDTH as i32;
         let lake = game.level_index() == FOURTH_LEVEL && over_water(camera, right);
         // The backdrop scrolls at half speed.
         let back = if game.level_index() == FOURTH_LEVEL {
@@ -544,7 +560,7 @@ impl Frame {
         };
         // At the sides of the original screen there may be less of it than of the stage: it waits at
         // its ends until the stage gets there.
-        let back = if lake || parade.is_some() {
+        let back = if lake || garden {
             back
         } else {
             let end = (level.size().0 - WIDTH as i32) / 2;
@@ -602,6 +618,9 @@ impl Frame {
             } else {
                 x
             };
+            if garden {
+                return scenery::front_tile(level, 0, x, y);
+            }
             let water = first_level && y == WATER_Y && x >= WATER_X;
             if water {
                 water_tile(x, time)
@@ -622,7 +641,7 @@ impl Frame {
                 }
             }
         };
-        let wide = self.width > WIDTH && parade.is_none();
+        let wide = self.width > WIDTH;
         let back_tile = |x, y| {
             let x = if wide && first_level {
                 beside_pictures(x, camera.0)

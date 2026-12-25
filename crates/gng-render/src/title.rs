@@ -50,7 +50,10 @@ impl Frame {
             |x, y| world.back_tile(x, y),
             |c, r| rom.tile32_row(c, r),
         );
-        if above == 0 {
+        if let Some(ranking) = game.title_ranking() {
+            self.message(rom, &ranking, &world.text_palettes);
+            self.title_footer(game);
+        } else if above == 0 {
             self.title_text(game, ((time + 9) / 16).is_multiple_of(2));
         }
     }

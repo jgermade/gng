@@ -9,6 +9,7 @@ mod actors;
 pub mod advice;
 mod boss;
 mod camera;
+mod demo;
 mod ending;
 mod game;
 mod input;
@@ -27,9 +28,11 @@ mod stage3;
 mod stage4;
 mod stage5;
 pub mod stage6;
+mod story;
 mod tentacle;
 mod weapons;
 
+pub use demo::blinks;
 pub use ending::{View as EndingView, CAMERA as ENDING_CAMERA, COUPLE_CAMERA, FACE_CAMERA};
 pub use game::{Event, Game, Hud, Phase, EXTRA_LIVES};
 pub use input::Input;
@@ -39,6 +42,7 @@ pub use map::View as MapView;
 pub use over::{Ranking, Row, View as OverView};
 pub use parade::View as ParadeView;
 pub use player::{Armor, Player, Weapon};
+pub use story::{Place as StoryPlace, View as StoryView, CASTLE_CAMERA, WOODS_CAMERA};
 
 /// Visible area in pixels.
 pub const SCREEN_W: i32 = 384;
@@ -69,6 +73,8 @@ pub enum Image {
     Upside(u32, u16),
     /// Address of a figure of the opening scene.
     Figure(u32),
+    /// The same, when the places of its tiles are relative to its center.
+    Centered(u32),
     /// Address of a figure of the ending, whose tiles have different colors.
     Painted(u32),
 }

@@ -109,6 +109,69 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
 
 /// Tentacles come out of the ground around Arthur in the hills.
 pub const TENTACLES: std::ops::Range<i32> = 3640..4420;
+/// The wind that carries the leaves also pushes Arthur to the left, but only while he moves. It
+/// grows where the hills end, and stops before the rain. Then it does not come back unless Arthur
+/// does the same way again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gale {
+    Calm,
+    /// For this many frames.
+    Blows(u32),
+    Ends(u32),
+    Over,
+}
+
+impl Gale {
+    const BEGINS: i32 = 2896;
+    const ENDS: i32 = 3504;
+    /// Frames of each force.
+    const GROWS: usize = 40;
+    const FADES: usize = 20;
+
+    /// Another frame, with Arthur at this place.
+    pub fn step(self, x: i32) -> Self {
+        match self {
+            Self::Calm if (Self::BEGINS..Self::ENDS).contains(&x) => Self::Blows(0),
+            Self::Calm => self,
+            Self::Blows(_) if x >= Self::ENDS => Self::Ends(0),
+            Self::Blows(time) => Self::Blows(time + 1),
+            Self::Ends(time) if time as usize >= 3 * Self::FADES => Self::Over,
+            Self::Ends(time) => Self::Ends(time + 1),
+            Self::Over if x < Self::BEGINS => Self::Calm,
+            Self::Over => self,
+        }
+    }
+
+    /// Speed that it adds, in 1/256 of a pixel.
+    pub fn force(self) -> i32 {
+        const FORCES: [i32; 4] = [96, 128, 144, 176];
+        match self {
+            Self::Calm | Self::Over => 0,
+            Self::Blows(time) => FORCES[(time as usize / Self::GROWS).min(3)],
+            Self::Ends(time) => [176, 144, 128, 0][(time as usize / Self::FADES).min(3)],
+        }
+    }
+}
+
 /// Where the wind carries leaves, and where it rains.
 pub const LEAVES: std::ops::Range<i32> = 2760..3566;
 pub const RAIN: std::ops::Range<i32> = 3290..3960;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wind_grows_and_stops_for_good() {
+        let mut gale = Gale::Calm;
+        let mut forces = Vec::new();
+        for x in (2890..3700).chain((2900..3500).rev()) {
+            gale = gale.step(x);
+            if forces.last() != Some(&gale.force()) {
+                forces.push(gale.force());
+            }
+        }
+        assert_eq!(forces, [0, 96, 128, 144, 176, 144, 128, 0]);
+        assert_eq!(gale.step(2895).step(2896), Gale::Blows(0));
+    }
+}

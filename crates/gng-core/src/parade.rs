@@ -72,11 +72,16 @@ fn name(rom: &Rom, scene: u32) -> Vec<Letter> {
 }
 
 /// Buttons held in a frame of game, from a list of buttons and for how long.
-fn buttons(rom: &Rom, scene: u32, mut time: u32) -> Input {
+fn buttons(rom: &Rom, scene: u32, time: u32) -> Input {
     let word = |at| u32::from(rom.u16(at));
-    let mut entry = word(BUTTONS + 4 * scene) << 16 | word(BUTTONS + 4 * scene + 2);
-    // No list is longer than its scene.
-    for _ in 0..=length(rom, scene) {
+    let list = word(BUTTONS + 4 * scene) << 16 | word(BUTTONS + 4 * scene + 2);
+    held(rom, list, time, length(rom, scene))
+}
+
+/// Buttons held in a frame, from the list at an address, which is not longer than a game.
+pub(crate) fn held(rom: &Rom, mut entry: u32, mut time: u32, longest: u32) -> Input {
+    let word = |at| u32::from(rom.u16(at));
+    for _ in 0..=longest {
         let frames = word(entry + 2);
         if time < frames {
             return Input(rom.u16(entry) as u8);

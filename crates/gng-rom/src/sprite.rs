@@ -109,6 +109,15 @@ impl Rom {
     /// A figure of the opening scene: tile count, shape, attribute, duration and tiles. Each
     /// place in the shape is relative to the previous one, with Y growing upwards.
     pub fn figure(&self, at: u32) -> Vec<Part> {
+        self.plain_figure(at, true)
+    }
+
+    /// The same, for the monsters of the story: places are relative to the center.
+    pub fn centered_figure(&self, at: u32) -> Vec<Part> {
+        self.plain_figure(at, false)
+    }
+
+    fn plain_figure(&self, at: u32, chained: bool) -> Vec<Part> {
         let attr = self.u16(at + 4);
         let shape = FIGURE_SHAPES + u32::from(self.u16(at + 2));
         let mut place = FIGURE_SHAPES.wrapping_add_signed(self.i16(shape).into());
@@ -117,6 +126,9 @@ impl Rom {
         let (mut x, mut y) = (0, 0);
         let mut parts = Vec::new();
         for i in 0..u32::from(n) {
+            if !chained {
+                (x, y) = (0, 0);
+            }
             x += i32::from(self.i16(place));
             y -= i32::from(self.i16(place + 2));
             place += 4;
@@ -144,6 +156,23 @@ impl Rom {
                 Part::new(x.into(), -i32::from(y), code, attr)
             })
             .collect()
+    }
+
+    /// How long a figure lasts, and the address of the one that comes after it.
+    pub fn next_figure(&self, at: u32, painted: bool) -> (u32, u32) {
+        let (count, attr, duration) = (self.u16(at), self.u16(at + 4), self.u16(at + 6));
+        let tiles = match (attr & 0xFF00 != 0, painted) {
+            (true, false) => 1,
+            _ => u32::from(count),
+        };
+        let end = at + 8 + 2 * tiles;
+        // The last one of a circle has the address of the first one.
+        let next = if duration & 0x8000 != 0 {
+            u32::from(self.u16(end)) << 16 | u32::from(self.u16(end + 2))
+        } else {
+            end
+        };
+        (u32::from(duration & 0x7FFF), next)
     }
 
     pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {
@@ -227,6 +256,8 @@ mod tests {
             (0x100, &[3, 2, 0x25, 9, 0x111, 0, 0x222]),
             (0x120, &[6, 2, 0x2101, 9, 0x333]),
         ]);
+        let centered = r.centered_figure(0x100);
+        assert_eq!((centered[1].x, centered[1].y), (16, -16));
         let small = r.figure(0x100);
         assert_eq!(small.len(), 2);
         assert_eq!((small[0].x, small[0].y), (-16, -16));

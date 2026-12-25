@@ -183,6 +183,11 @@ impl Rom {
         std::array::from_fn(|p| self.palette(at + p as u32 * 32))
     }
 
+    /// A palette that is kept without light, with all of it.
+    pub fn lit_palette(&self, at: u32) -> Palette {
+        std::array::from_fn(|c| gfx::color(self.u16(at + c as u32 * 2) | 0xF000))
+    }
+
     pub fn palette(&self, at: u32) -> Palette {
         std::array::from_fn(|c| gfx::color(self.u16(at + c as u32 * 2)))
     }

@@ -2,6 +2,7 @@
 
 mod hud;
 mod over;
+mod story;
 mod title;
 mod town;
 
@@ -156,6 +157,11 @@ impl Frame {
             }
             Image::Painted(at) => {
                 for part in rom.painted_figure(at).into_iter().rev() {
+                    self.part(rom, x, y, part, sprite.flip, palettes);
+                }
+            }
+            Image::Centered(at) => {
+                for part in rom.centered_figure(at).into_iter().rev() {
                     self.part(rom, x, y, part, sprite.flip, palettes);
                 }
             }
@@ -366,6 +372,13 @@ impl Frame {
     pub fn draw(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
         self.clear();
+        if game.is_black() {
+            return;
+        }
+        if game.phase() == Phase::Story {
+            self.story(game);
+            return;
+        }
         if game.phase() == Phase::Title {
             self.title(game);
             return;

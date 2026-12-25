@@ -1,7 +1,7 @@
 //! Text layer: score, time, lives and messages, with the original font.
 
 use crate::{Frame, WIDTH};
-use gng_core::{Game, Phase, Weapon, EXTRA_LIVES};
+use gng_core::{blinks, Game, Phase, Weapon, EXTRA_LIVES};
 use gng_rom::level::Tile;
 
 const LABEL: u16 = 2;
@@ -96,6 +96,9 @@ impl Frame {
         }
         match game.phase() {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
+            Phase::Demo if blinks(game.phase_time()) => {
+                self.centered(game, 19, "PRESS START BUTTON", LABEL);
+            }
             Phase::Play if game.key_waits() => {
                 self.text(game, 19, 11, "TAKE A KEY", LABEL);
                 // Only the text of the second stage has this space.
@@ -263,7 +266,11 @@ impl Frame {
         }
         // This is the copyright sign in the font.
         self.text(game, 18, 27, "} CAPCOM 1988", FACE);
-        // Here the original has the credits.
+        self.title_footer(game);
+    }
+
+    /// The last line of the title, where the original has the credits.
+    pub(crate) fn title_footer(&mut self, game: &Game) {
         self.text(game, 1, 29, "NEW ENGINE", BOX);
         let name = match game.stage_number() {
             None => format!("EXPLORE MAP {}", game.level_index()),

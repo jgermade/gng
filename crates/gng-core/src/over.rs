@@ -14,6 +14,9 @@ const SCORES: u32 = NAMES + 5 * 8;
 const LONGEST: usize = 3;
 /// The table without names nor scores, and the text under the alphabet.
 const TABLE: u32 = 0x5954;
+/// The same one for the title, two rows lower.
+const TITLE_TABLE: u32 = 0x5C6C;
+const LOWER: u8 = 2;
 const NAME: u32 = 0x5A3E;
 
 /// Palettes of the text.
@@ -209,7 +212,24 @@ pub(crate) const RANKING: std::ops::Range<u32> = 6..326;
 
 /// The ranking, where the row of the player blinks after a while.
 fn table(rom: &Rom, ranking: &Ranking, new: Option<usize>, time: u32) -> Vec<Letter> {
-    let mut letters = rom.label(TABLE);
+    fill(rom.label(TABLE), ranking, new, time)
+}
+
+/// The ranking under the title.
+pub(crate) fn title_table(rom: &Rom, ranking: &Ranking) -> Vec<Letter> {
+    let mut empty = rom.label(TITLE_TABLE);
+    for letter in &mut empty {
+        letter.row -= LOWER;
+    }
+    let mut letters = fill(empty, ranking, None, 0);
+    for letter in &mut letters {
+        letter.row += LOWER;
+    }
+    letters
+}
+
+/// Writes the names and the scores of a table.
+fn fill(mut letters: Vec<Letter>, ranking: &Ranking, new: Option<usize>, time: u32) -> Vec<Letter> {
     let hidden = time >= 39 && (time + 9) % 48 < 16;
     for (i, row) in ranking.0.iter().enumerate() {
         let line = 17 + 2 * i;

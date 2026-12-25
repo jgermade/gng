@@ -62,6 +62,12 @@ const server = http.createServer((req, res) => {
   if (process.env.GNG_ROM) {
     await page.setInputFiles('#rom', process.env.GNG_ROM);
     await page.waitForSelector('#game:not([hidden])');
+    // Nobody plays yet: the story begins with the hall of the castle. Any button brings the title.
+    await page.waitForTimeout(1500);
+    const story = await screen();
+    assert(story.colors > 8, `the story is drawn (${story.colors} colors)`);
+    await shot('story');
+    await page.keyboard.press('Enter');
     await page.waitForTimeout(500);
     await shot('title');
     await page.keyboard.press('Enter');

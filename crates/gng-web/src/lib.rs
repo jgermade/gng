@@ -46,7 +46,9 @@ pub extern "C" fn load() -> u32 {
         let upload = std::mem::take(&mut s.upload);
         match Rom::from_zip(&upload) {
             Ok(rom) => {
-                s.game = Some(Game::new(rom));
+                let mut game = Game::new(rom);
+                game.tell_story();
+                s.game = Some(game);
                 1
             }
             Err(e) => {
@@ -81,7 +83,12 @@ pub extern "C" fn restart() {
 /// the menu.
 #[no_mangle]
 pub extern "C" fn waits_for_start() -> u32 {
-    let waits = |g: &Game| matches!(g.phase(), Phase::Title | Phase::Continue);
+    let waits = |g: &Game| {
+        matches!(
+            g.phase(),
+            Phase::Title | Phase::Continue | Phase::Story | Phase::Demo
+        )
+    };
     with(|s| u32::from(s.game.as_ref().is_some_and(waits)))
 }
 

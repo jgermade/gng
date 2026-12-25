@@ -165,3 +165,26 @@ fn the_name_the_ranking_and_the_book_are_drawn() {
     assert_eq!(lit(&book, 0..60) + lit(&book, 164..224), 0);
     assert!(lit(&book, 112..160) > 3_000);
 }
+
+#[test]
+fn the_story_is_gray_until_three_years_later() {
+    let Some(mut game) = game() else { return };
+    game.tell_story();
+    let mut colors = |time: u32| {
+        let frame = advance(&mut game, time);
+        let lit = |p: &&[u8]| p[..3] != [0, 0, 0];
+        let pixels: Vec<_> = frame.pixels.chunks_exact(4).filter(lit).collect();
+        let gray = pixels.iter().filter(|p| p[0] == p[1] && p[1] == p[2]);
+        let red = pixels.iter().filter(|p| p[1] == 0 && p[2] == 0);
+        (pixels.len(), gray.count(), red.count())
+    };
+    let (all, gray, _) = colors(80);
+    assert!(all > 60_000 && gray == all, "the hall is empty");
+    assert_eq!(colors(565).0, 0);
+    let (all, gray, _) = colors(155);
+    assert!(all > 40_000 && gray > all * 9 / 10);
+    let (all, _, red) = colors(350);
+    assert!((1_000..5_000).contains(&all) && red == all, "the text");
+    let (all, gray, _) = colors(350);
+    assert!(all > 40_000 && gray < all / 5);
+}

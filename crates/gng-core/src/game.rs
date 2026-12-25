@@ -7,7 +7,7 @@ use crate::{
     advice,
     boss::{self, Boss},
     camera::Height,
-    ending,
+    demo, ending,
     input::Input,
     intro,
     magic::{Charge, Double, Mirror, Spell},
@@ -19,7 +19,7 @@ use crate::{
     stage1,
     stage2::{self, Sand},
     stage3::{self, Floor},
-    stage4, stage5, stage6,
+    stage4, stage5, stage6, story,
     tentacle::Tentacle,
     weapons::{Hit, Shot},
     Image, Rng, Sprite, SCREEN_W,
@@ -41,7 +41,11 @@ const ARTHUR_STANDS: i32 = 26;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
+    /// The story that is told while nobody plays.
+    Story,
     Title,
+    /// A game that plays itself after the title.
+    Demo,
     /// The scene before the first stage.
     Intro,
     /// The map of the world, before going on.
@@ -233,9 +237,13 @@ pub struct Game {
     rain: u32,
     /// Chance for the weather, apart so that it does not change the game.
     wind: Rng,
+    /// How it pushes Arthur in the first stage.
+    gale: stage1::Gale,
     /// Chests seen since the beginning of the stage.
     chests: u32,
     rank: Rank,
+    /// Which of the games that play themselves comes next.
+    demo: usize,
     /// Scene of the parade, and its buttons in the last frame.
     scene: u32,
     acted: Input,
@@ -279,6 +287,7 @@ impl Game {
             world,
             level_index: 0,
             phase: Phase::Title,
+            demo: 0,
             time: 0,
             previous: Input(0xFF),
             rng: Rng::new(0x6E47),
@@ -315,6 +324,7 @@ impl Game {
             door_wait: 0,
             rain: 0,
             wind: Rng::new(0x1A11),
+            gale: stage1::Gale::Calm,
             chests: 0,
             rank: Rank::new(),
             scene: 0,
@@ -342,6 +352,22 @@ impl Game {
         &self.world
     }
     /// What the opening scene shows now, or nothing if the screen is black.
+    pub fn story_view(&self) -> Option<story::View> {
+        story::view(&self.rom, self.time)
+    }
+    /// The ranking under the title, when it takes the place of the bonuses.
+    pub fn title_ranking(&self) -> Option<Vec<gng_rom::Letter>> {
+        (self.phase == Phase::Title && self.time > demo::RANKING)
+            .then(|| over::title_table(&self.rom, &self.ranking))
+    }
+    /// True if the title, or the game that plays itself, is black.
+    pub fn is_black(&self) -> bool {
+        match self.phase {
+            Phase::Title => self.time > demo::TITLE_ENDS,
+            Phase::Demo => !demo::is_seen(self.time),
+            _ => false,
+        }
+    }
     pub fn intro_view(&self) -> Option<intro::View> {
         intro::view(self.time)
     }
@@ -490,6 +516,7 @@ impl Game {
     fn reset_stage(&mut self) {
         let (x, y) = self.start_position();
         self.player = Player::new(x, y, Armor::Steel, self.player.weapon);
+        self.gale = stage1::Gale::Calm;
         self.actors.clear();
         self.shots.clear();
         self.clear_magic();
@@ -606,8 +633,18 @@ impl Game {
         self.time += 1;
         let start = pressed.held(Input::START | Input::FIRE | Input::JUMP);
         match self.phase {
+            Phase::Story => {
+                if start || story::is_over(self.time) {
+                    self.quit();
+                }
+            }
+            Phase::Demo => self.show_demo(start),
             Phase::Title => {
                 if pressed.dir() != 0 {
+                    // Who chooses a stage needs the title.
+                    while self.time >= demo::CYCLE.end {
+                        self.time -= demo::CYCLE.end - demo::CYCLE.start;
+                    }
                     let current = PLAYABLE_LEVELS
                         .iter()
                         .position(|l| *l == self.level_index)
@@ -632,6 +669,8 @@ impl Game {
                         self.events.push(Event::Appear);
                         self.enter(Phase::Ready);
                     }
+                } else if self.time > demo::BEGINS {
+                    self.begin_demo();
                 }
             }
             Phase::Intro => self.show_intro(pressed),
@@ -675,6 +714,51 @@ impl Game {
         self.score = 0;
         self.lives = LIVES;
         self.next_life = EXTRA_LIVES[0];
+    }
+
+    /// Tells the story from its beginning. The title comes after it.
+    pub fn tell_story(&mut self) {
+        self.quit();
+        self.enter(Phase::Story);
+    }
+
+    fn begin_demo(&mut self) {
+        let demo = demo::game(self.demo);
+        self.refill();
+        self.rng = Rng::new(demo.seed);
+        self.rank = Rank::new();
+        self.checkpoint = demo.checkpoint;
+        self.player.weapon = Weapon::Lance;
+        self.select_level(demo.level);
+        let y = self.player.body.px().1;
+        self.player = Player::new(demo.x, y, Armor::Steel, Weapon::Lance);
+        self.player.safe = 0;
+        // The first second is already over.
+        self.clock -= FRAMES_PER_SECOND - 1;
+        self.center_camera();
+        self.acted = Input::default();
+        self.enter(Phase::Demo);
+    }
+
+    fn show_demo(&mut self, start: bool) {
+        if start {
+            self.quit();
+            return;
+        }
+        if demo::is_seen(self.time) {
+            let input = demo::buttons(&self.rom, self.demo, self.time);
+            let pressed = input.pressed(self.acted);
+            self.acted = input;
+            self.play(input, pressed);
+            // It does not count.
+            self.score = 0;
+        } else if self.time == demo::STOPS {
+            self.events.push(Event::Blackout);
+        }
+        if self.time >= demo::ENDS || self.player.gone() {
+            self.demo = (self.demo + 1) % demo::COUNT;
+            self.tell_story();
+        }
     }
 
     /// After "GAME OVER", the best players write their names.
@@ -851,7 +935,11 @@ impl Game {
 
     /// Whether enemies come and Arthur does what the buttons say.
     fn acts(&self) -> bool {
-        matches!(self.phase, Phase::Play | Phase::Parade)
+        match self.phase {
+            Phase::Play | Phase::Parade => true,
+            Phase::Demo => self.time >= demo::game(self.demo).acts,
+            _ => false,
+        }
     }
 
     /// Nobody else is in the last scene of the parade.
@@ -981,8 +1069,9 @@ impl Game {
     }
 
     fn play(&mut self, input: Input, pressed: Input) {
-        let playing = self.phase == Phase::Play;
-        if let Some(floor) = &mut self.floor {
+        let playing = self.phase == Phase::Play || self.phase == Phase::Demo && self.acts();
+        let floor = self.floor.as_mut();
+        if let Some(floor) = floor.filter(|_| self.phase != Phase::Demo || playing) {
             floor.step();
         }
         self.update_blocks();
@@ -1310,8 +1399,9 @@ impl Game {
                 Kind::Bones { .. } => third::BONES_AHEAD,
                 _ => 48,
             };
-            let near = (cx - margin..cx + SCREEN_W + margin).contains(&p.x)
-                && (cy - 32..cy + 340).contains(&p.y);
+            // The original looks at the map each time that a column of tiles comes in.
+            let right = (cx & !15) + SCREEN_W + 32 + margin - 48;
+            let near = (cx - margin..=right).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
             match self.slots[i] {
                 Slot::Armed if near => {
                     self.slots[i] = Slot::Used;
@@ -1644,6 +1734,10 @@ impl Game {
             return;
         }
         let x = self.player.body.px().0;
+        if self.acts() {
+            self.gale = self.gale.step(x);
+            self.player.wind = self.gale.force();
+        }
         let (cx, cy) = self.camera;
         self.rain = if stage1::RAIN.contains(&x) {
             self.rain + 1
@@ -1976,6 +2070,13 @@ impl Game {
     }
 
     fn check_end(&mut self) {
+        if self.phase == Phase::Demo {
+            if self.player.alive() {
+                self.clock = self.clock.saturating_sub(1);
+                self.rank.step();
+            }
+            return;
+        }
         if self.player.gone() {
             self.lives = self.lives.saturating_sub(1);
             if self.lives == 0 {
@@ -2039,7 +2140,7 @@ impl Game {
     /// Everything to draw in front of the level, back to front.
     pub fn sprites(&self) -> Vec<Sprite> {
         let mut out = Vec::new();
-        if self.phase == Phase::Title {
+        if matches!(self.phase, Phase::Title | Phase::Story) {
             return out;
         }
         if self.phase == Phase::Parade && self.scene == parade::PRINCESS {
@@ -2139,6 +2240,12 @@ impl Game {
     #[doc(hidden)]
     pub fn set_rounds(&mut self, rounds: u32) {
         self.rounds = rounds;
+    }
+
+    /// Goes to one of the games that play themselves, for tests.
+    pub fn show_demo_game(&mut self, which: usize) {
+        self.demo = which;
+        self.begin_demo();
     }
 
     /// Goes to a scene of the parade, for tests.

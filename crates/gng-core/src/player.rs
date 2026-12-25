@@ -133,6 +133,8 @@ pub struct Player {
     pub(crate) facing_left: bool,
     /// Remaining frames of invulnerability.
     pub(crate) safe: u32,
+    /// Speed to the left that the wind gives him while he moves.
+    pub(crate) wind: i32,
     /// Remaining frames as a duck.
     duck: u32,
     state: State,
@@ -183,6 +185,7 @@ impl Player {
             weapon,
             facing_left: false,
             safe: SAFE_TIME,
+            wind: 0,
             duck: 0,
             state: State::Air {
                 gravity: FALL_GRAVITY,
@@ -691,7 +694,7 @@ impl Player {
             }
         }
         let bounds = self.frame(rom).body;
-        if !terrain.walk(&mut self.body, bounds) {
+        if !self.blown(|body| terrain.walk(body, bounds)) {
             self.state = State::Air {
                 gravity: FALL_GRAVITY,
             };
@@ -700,6 +703,17 @@ impl Player {
             self.play(rom, self.record(pose::STAND), 0);
         }
         thrown
+    }
+
+    /// Moves him with the help of the wind, or against it.
+    fn blown(&mut self, moves: impl FnOnce(&mut Body) -> bool) -> bool {
+        let vx = self.body.vx;
+        if vx != 0 {
+            self.body.vx -= self.wind;
+        }
+        let ground = moves(&mut self.body);
+        self.body.vx = vx;
+        ground
     }
 
     fn jump(&mut self, rom: &Rom, dir: i32) {
@@ -757,7 +771,7 @@ impl Player {
         }
         // Collide with the standing box, so that a pose change cannot push Arthur into a wall.
         let bounds = rom.anim_frame(self.record(pose::STAND)).body;
-        if terrain.fly(&mut self.body, bounds, gravity) {
+        if self.blown(|body| terrain.fly(body, bounds, gravity)) {
             let foot = (self.body.y >> 8) + bounds.y - bounds.hh;
             self.stand(rom);
             self.body.y += px(foot - self.foot(rom));

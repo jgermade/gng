@@ -42,10 +42,8 @@ fn travel(game: &mut Game, buttons: u8, done: impl Fn(i32, i32) -> bool) {
     panic!("stuck at {:?}", game.player().body.px());
 }
 
-#[test]
-fn the_stage_can_be_completed() {
-    let Some(mut game) = game() else { return };
-    let g = &mut game;
+/// Goes through the stage until the boss is dead.
+fn defeat_the_boss(g: &mut Game) {
     travel(g, Input::RIGHT, |x, _| x >= 4222);
     travel(g, Input::UP, |_, y| y >= 250);
     travel(g, Input::RIGHT, |x, _| x >= 4510);
@@ -53,7 +51,6 @@ fn the_stage_can_be_completed() {
     travel(g, Input::LEFT, |x, _| x <= 4290);
     travel(g, Input::UP, |_, y| y >= 440);
     travel(g, Input::RIGHT, |x, _| x >= 5090);
-    let score = g.hud().score;
     // Fight from a distance, jumping now and then to reach the head.
     let mut cleared = false;
     for t in 0..12_000 {
@@ -76,6 +73,14 @@ fn the_stage_can_be_completed() {
         }
     }
     assert!(cleared, "boss alive, Arthur at {:?}", g.player().body.px());
+}
+
+#[test]
+fn the_stage_can_be_completed() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    defeat_the_boss(g);
+    let score = g.hud().score;
     // The key jumps out of the boss, and can be taken when it falls.
     assert!(g.key_waits());
     assert_eq!(g.hud().score, score);
@@ -241,7 +246,7 @@ fn every_weapon_can_be_thrown_everywhere() {
 #[test]
 fn it_only_pours_in_the_hills() {
     let Some(mut game) = game() else { return };
-    for (x, expected) in [(750, false), (3760, true), (2950, false)] {
+    for (x, expected) in [(750, false), (3760, true), (4100, false)] {
         game.teleport(x, 110);
         for _ in 0..520 {
             game.protect(9);
@@ -514,4 +519,47 @@ fn reapers_do_not_crowd() {
         }
     }
     assert!((2..=5).contains(&most), "{most}");
+}
+
+#[test]
+fn the_key_is_as_near_from_both_sides() {
+    let Some(mut g) = game() else { return };
+    defeat_the_boss(&mut g);
+    let wait = |g: &mut Game| {
+        for _ in 0..300 {
+            g.protect(9);
+            g.step(Input(0));
+        }
+    };
+    wait(&mut g);
+    // Measured: 24 pixels, and the key rests at 5215.
+    g.carry_to(5290, 82);
+    wait(&mut g);
+    for _ in 0..200 {
+        g.step(Input(Input::LEFT));
+        if g.phase() == Phase::Clear {
+            let x = g.player().body.px().0;
+            assert!((5236..=5242).contains(&x), "{x}");
+            return;
+        }
+    }
+    panic!("no key at {:?}", g.player().body.px());
+}
+
+#[test]
+fn the_rain_ends_only_where_arthur_passes_it() {
+    let Some(mut g) = game() else { return };
+    let mut stay = |x: i32, frames: u32| {
+        for _ in 0..frames {
+            g.carry_to(x, 130);
+            g.protect(9);
+            g.step(Input(0));
+        }
+        g.pours()
+    };
+    assert!(!stay(3200, 600));
+    assert!(!stay(3300, 400) && stay(3300, 200));
+    assert!(stay(3000, 600));
+    assert!(!stay(4100, 1));
+    assert!(!stay(3600, 600));
 }

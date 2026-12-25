@@ -33,6 +33,8 @@ pub const EXTRA_LIVES: [u32; 3] = [30_000, 60_000, 70_000];
 /// Frames under the clouds before the first drops, and before it pours.
 const RAIN_DROPS: u32 = 330;
 const RAIN_POURS: u32 = 500;
+/// Some drops still fall for so long once it has ended.
+const RAIN_ENDS: u32 = 360;
 const READY_TIME: u32 = 120;
 /// Below this height Arthur is in the water, or at the bottom of a pit.
 const DROWN_Y: i32 = 22;
@@ -233,8 +235,9 @@ pub struct Game {
     key_falls: bool,
     /// Frames since Arthur went through the door.
     door_wait: u32,
-    /// Frames that Arthur has been under the rain.
+    /// Frames since the rain began or, once it has ended, since then.
     rain: u32,
+    rained: bool,
     /// Chance for the weather, apart so that it does not change the game.
     wind: Rng,
     /// How it pushes Arthur in the first stage.
@@ -323,6 +326,7 @@ impl Game {
             walked: 0,
             door_wait: 0,
             rain: 0,
+            rained: false,
             wind: Rng::new(0x1A11),
             gale: stage1::Gale::Calm,
             chests: 0,
@@ -517,6 +521,7 @@ impl Game {
         let (x, y) = self.start_position();
         self.player = Player::new(x, y, Armor::Steel, self.player.weapon);
         self.gale = stage1::Gale::Calm;
+        (self.rain, self.rained) = (0, false);
         self.actors.clear();
         self.shots.clear();
         self.clear_magic();
@@ -1420,6 +1425,13 @@ impl Game {
                 _ => {}
             }
         }
+        // These two tongues come out only once.
+        for (actor, slot) in &self.actors {
+            let once = matches!(actor.kind, Kind::Tongue { lick } if lick.is_single());
+            if let Some(slot) = slot.filter(|_| once && actor.stage > 0) {
+                self.slots[slot] = Slot::Killed;
+            }
+        }
     }
 
     /// Creates the enemies that keep coming.
@@ -1718,13 +1730,19 @@ impl Game {
             self.player.wind = self.gale.force();
         }
         let (cx, cy) = self.camera;
-        self.rain = if stage1::RAIN.contains(&x) {
-            self.rain + 1
+        // Arthur starts it and ends it, and it does not stop nor come back if he turns around.
+        if !self.rained && x >= stage1::RAIN.end {
+            (self.rain, self.rained) = (u32::from(self.rain > 0), true);
+        } else if self.rain > 0 || !self.rained && x >= stage1::RAIN.start {
+            self.rain += 1;
+        }
+        let falls = if self.rained {
+            (1..RAIN_ENDS).contains(&self.rain)
         } else {
-            0
+            self.rain > RAIN_DROPS
         };
         let pause = if self.pours() { 7 } else { 28 };
-        if self.rain > RAIN_DROPS && self.wind.below(pause) == 0 {
+        if falls && self.wind.below(pause) == 0 {
             let look = [0, 1, 3][self.wind.below(3) as usize];
             let at = cx + 60 + self.wind.below(400) as i32;
             self.actors
@@ -1739,7 +1757,7 @@ impl Game {
 
     /// Whether it rains hard enough to cover the screen.
     pub fn pours(&self) -> bool {
-        self.rain > RAIN_POURS
+        !self.rained && self.rain > RAIN_POURS
     }
 
     fn step_actors(&mut self) {
@@ -1966,7 +1984,7 @@ impl Game {
             }
         }
         // Measured: larger than the box that the key has in the ROM.
-        let reach = crate::physics::bounds(-8, 0, 14, 12);
+        let reach = crate::physics::bounds(0, 0, 22, 12);
         let key = self
             .actors
             .iter_mut()
@@ -2264,9 +2282,15 @@ impl Game {
     /// Moves Arthur, for tests and debugging.
     #[doc(hidden)]
     pub fn teleport(&mut self, x: i32, y: i32) {
-        self.player = Player::new(x, y, self.player.armor, self.player.weapon);
         self.actors.clear();
         self.slots.fill(Slot::Armed);
+        self.carry_to(x, y);
+    }
+
+    /// The same, but all else goes on as it was.
+    #[doc(hidden)]
+    pub fn carry_to(&mut self, x: i32, y: i32) {
+        self.player = Player::new(x, y, self.player.armor, self.player.weapon);
         self.floor = self.floor.map(|_| Floor::under(x, y));
         self.center_camera();
     }

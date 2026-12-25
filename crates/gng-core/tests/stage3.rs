@@ -266,3 +266,26 @@ fn the_boss_leaves_the_key_of_the_door() {
     }
     panic!("still in level {}", g.level_index());
 }
+
+#[test]
+fn the_first_long_tongue_comes_out_only_once() {
+    let Some(mut g) = game() else { return };
+    let tongues = |g: &Game| {
+        let worm = |s: &&gng_core::Sprite| (2170..2400).contains(&s.x) && s.y < 1660 && s.y > 1620;
+        g.sprites().iter().filter(worm).count()
+    };
+    let mut visit = |x: i32| {
+        // `teleport` would bring back everything, as a new life does.
+        g.carry_to(x, 1700);
+        for _ in 0..90 {
+            g.protect(9);
+            g.step(Input(0));
+            g.carry_to(x, 1700);
+        }
+        tongues(&g)
+    };
+    let first = visit(2230);
+    assert!(first > 0);
+    visit(3300);
+    assert_eq!(visit(2230), 0);
+}

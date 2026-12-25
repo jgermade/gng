@@ -20,6 +20,13 @@ pub enum Lick {
     Last,
 }
 
+impl Lick {
+    /// Whether it comes out only once.
+    pub fn is_single(self) -> bool {
+        matches!(self, Self::Worm | Self::Last)
+    }
+}
+
 /// Left and right ends of a tongue, distance between its parts and speed of what is on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reach {

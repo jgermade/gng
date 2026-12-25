@@ -1,7 +1,7 @@
 //! The screens after the last life: the name, the ranking and the book that counts.
 
 use crate::Frame;
-use gng_core::{Game, OverView};
+use gng_core::{Game, OverView, Phase};
 use gng_rom::{sprite::Part, Palette, Rom};
 
 /// The golden frame, in the front layer of the level with the map of the world.
@@ -50,10 +50,71 @@ const TAKEN: [Block; 10] = [
     (192, 112, 0xE0A, (2, 2)),
 ];
 
+/// Palettes of the sprites that burn, and of the letters that remain.
+const FIRE: usize = 16;
+const EMBERS: usize = 1;
+/// The flames of "GAME OVER": the first one, how far the next one is, and how much later it comes.
+const FLAMES: [u16; 3] = [0x122A, 0x122C, 0xB9B];
+const FLAMES_AT: (i32, i32) = (112, 80);
+const FLAMES_APART: (i32, u32) = (32, 4);
+/// When the first flame comes, and each of its pictures ends.
+const FLAME_TIMES: [u32; 4] = [6, 13, 21, 29];
+/// Each letter: left, when it takes the place of a flame, two pictures of 4 frames where it burns,
+/// and the clean one. Burning they are two tiles high.
+const OVER: [(i32, u32, [u16; 2], u16); 8] = [
+    (120, 29, [0xCE3, 0xCE3], 0x1F77),
+    (136, 33, [0xCE4, 0xD7B], 0x1F78),
+    (152, 33, [0xCE5, 0xD02], 0x1F79),
+    (168, 37, [0xCE7, 0x1EA6], 0x1F7A),
+    (200, 41, [0xCC6, 0x1EA7], 0x1F7B),
+    (216, 41, [0xCC7, 0x1EA8], 0x1F7C),
+    (232, 45, [0xCE7, 0x1EA6], 0x1F7A),
+    // The original forgets the first picture of this one.
+    (248, 49, [0x1EC6, 0x1EC6], 0x1F7E),
+];
+const OVER_TOP: i32 = 72;
+/// The screen is black in the last frames.
+const OVER_ENDS: u32 = 194;
+
 /// Left and top on the screen, first tile, and how many there are to each side.
 type Block = (i32, i32, u16, (u8, u8));
 
+/// "GAME OVER" at a time: its parts, from front to back, with their palettes.
+fn burning(time: u32) -> Vec<(Block, usize)> {
+    let mut parts = Vec::new();
+    for (i, x) in (0..5).zip((FLAMES_AT.0..).step_by(FLAMES_APART.0 as usize)) {
+        let late = i * FLAMES_APART.1;
+        let picture = FLAME_TIMES.iter().filter(|t| time >= *t + late).count();
+        if let Some(code) = picture.checked_sub(1).and_then(|p| FLAMES.get(p)) {
+            parts.push(((x, FLAMES_AT.1, *code, (2, 2)), FIRE));
+        }
+    }
+    for (x, begins, burns, clean) in OVER {
+        let ends = if begins == 49 { 53 } else { begins + 8 };
+        if time >= ends {
+            parts.push(((x, OVER_TOP + 16, clean, (1, 1)), EMBERS));
+        } else if time >= begins {
+            let code = burns[(time - begins) as usize / 4];
+            parts.push(((x, OVER_TOP, code, (1, 2)), FIRE));
+        }
+    }
+    parts
+}
+
 impl Frame {
+    /// The letters that burn over the stage after the last life.
+    pub(crate) fn game_over(&mut self, game: &Game) {
+        for (block, palette) in burning(game.phase_time()).into_iter().rev() {
+            let palettes = &game.level().sprite_palettes;
+            self.block(game.rom(), block, palette, false, palettes);
+        }
+    }
+
+    /// Whether they are already gone, and the stage with them.
+    pub(crate) fn is_burnt(game: &Game) -> bool {
+        game.phase() == Phase::GameOver && game.phase_time() >= OVER_ENDS
+    }
+
     pub(crate) fn after_game(&mut self, game: &Game) {
         let (rom, world) = (game.rom(), game.world());
         match game.over_view() {
@@ -110,5 +171,23 @@ impl Frame {
             flip_y: false,
         };
         self.part(rom, x, y, part, false, palettes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_over_burns_letter_by_letter() {
+        let codes = |time| -> Vec<u16> { burning(time).iter().map(|(b, _)| b.2).collect() };
+        assert!(codes(5).is_empty());
+        assert_eq!(codes(6), [0x122A]);
+        assert_eq!(codes(22), [0xB9B, 0x122C, 0x122C, 0x122A, 0x122A]);
+        assert_eq!(codes(33)[..3], [0xB9B, 0xB9B, 0x122C]);
+        assert_eq!(codes(33)[3..], [0xCE3, 0xCE4, 0xCE5]);
+        let clean: Vec<_> = OVER.iter().map(|l| l.3).collect();
+        assert_ne!(codes(52), clean);
+        assert_eq!(codes(53), clean);
     }
 }

@@ -395,6 +395,9 @@ impl Frame {
             self.ending(game);
             return;
         }
+        if Self::is_burnt(game) {
+            return;
+        }
         if game.phase() == Phase::GameOver && game.finished() {
             self.game_over(game);
             return;
@@ -534,6 +537,9 @@ impl Frame {
             self.rain(game);
         }
         self.hud(game);
+        if game.phase() == Phase::GameOver {
+            self.game_over(game);
+        }
     }
 }
 

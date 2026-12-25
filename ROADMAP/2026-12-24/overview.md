@@ -27,7 +27,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 7e | Stage 5, with its boss | Done, waiting for the owner's review |
 | 7f | Last boss (level 9 of the ROM) | Done, waiting for the owner's review |
 | 8 | Story, title, demonstration, opening scene, map, second loop, ending, parade of enemies, ranking and continue | Done, waiting for the owner's review |
-| 9 | What the records list as approximate, and the burning letters of "GAME OVER" | In progress |
+| 9 | What the records list as approximate | In progress |
 
 ### Gaps of stage 1 (milestone 5)
 

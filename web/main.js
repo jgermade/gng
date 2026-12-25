@@ -1,5 +1,6 @@
 import { loadEngine, WIDTH, HEIGHT } from './engine.js';
 import { createAudio } from './audio.js';
+import { followOrientation } from './fullscreen.js';
 import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
@@ -36,6 +37,8 @@ const menu = createMenu({
   chooseRom() { $('rom').click(); },
   async forgetRom() { await forget(); location.reload(); },
 });
+
+followOrientation(() => game !== null);
 
 function run() {
   let last = performance.now();

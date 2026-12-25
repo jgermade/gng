@@ -18,6 +18,89 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(file));
 });
 
+/** A phone: two thumbs at once, and the full screen only while it is held sideways. */
+async function testPhone(browser, url, errors) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url);
+  await page.setInputFiles('#rom', process.env.GNG_ROM);
+  await page.waitForSelector('#touch:not([hidden])');
+  const shot = (name) => shots && page.screenshot({ path: `${shots}${name}.png` });
+  const isFull = () => page.evaluate(() => document.fullscreenElement !== null);
+  /** Waits for what is held, because movements only arrive once per frame. */
+  const holds = async (expected, what) => {
+    const read = () => page.$$eval('#touch .held', (all) => all.map((b) => b.dataset.button).sort().join(' '));
+    for (let i = 0; i < 20 && await read() !== expected; i++) await page.waitForTimeout(25);
+    assert.strictEqual(await read(), expected, what);
+  };
+  const center = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width };
+  };
+  const fingers = await context.newCDPSession(page);
+  const touch = (type, ...points) => fingers.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map(({ x, y }, id) => ({ x, y, id })),
+  });
+
+  // Resizing the window is refused in full screen, and a phone does not do that anyway.
+  const turn = async (sideways) => {
+    const [width, height] = sideways ? [844, 390] : [390, 844];
+    await fingers.send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: true,
+      screenOrientation: sideways ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 },
+    });
+    await page.waitForFunction((on) => matchMedia('(orientation: landscape)').matches === on, sideways);
+  };
+
+  await page.tap('#touch [data-button="start"]');
+  await page.waitForTimeout(300);
+  assert(!await isFull(), 'upright it is a page as any other');
+  await shot('phone-upright');
+
+  await turn(true);
+  await page.waitForTimeout(200);
+  await page.tap('#touch [data-button="start"]');
+  await page.waitForFunction(() => document.fullscreenElement !== null, null, { timeout: 3000 });
+  await page.waitForTimeout(300);
+  await shot('phone-sideways');
+
+  const pad = await center('.pad');
+  const jump = await center('[data-button="jump"]');
+  const at = (x, y) => ({ x: pad.x + x * pad.width, y: pad.y + y * pad.width });
+  await touch('touchStart', at(0.35, 0));
+  await holds('right');
+  await touch('touchMove', at(0.3, 0.3));
+  await holds('down right', 'a diagonal is two directions');
+  await touch('touchMove', at(0.8, 0.1));
+  await holds('right', 'the thumb may go out of the pad');
+  await touch('touchStart', at(0.8, 0.1), jump);
+  await holds('jump right', 'with the other thumb he jumps');
+  await touch('touchMove', at(0.02, 0), jump);
+  await holds('jump', 'the center is no direction');
+  await touch('touchEnd');
+  await holds('');
+
+  // Upright again: the full screen ends, and that is not a reason to stop the game.
+  await turn(false);
+  await page.waitForFunction(() => document.fullscreenElement === null, null, { timeout: 3000 });
+  await page.waitForTimeout(200);
+  assert(!await page.isVisible('#menu'), 'the game goes on');
+
+  // Who leaves it on purpose is not taken there again until the next turn.
+  await turn(true);
+  await page.waitForTimeout(200);
+  await page.tap('.pad [data-button="up"]');
+  await page.waitForFunction(() => document.fullscreenElement !== null, null, { timeout: 3000 });
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForSelector('#menu:not([hidden])');
+  await page.tap('#resume');
+  await page.tap('.pad [data-button="up"]');
+  await page.waitForTimeout(300);
+  assert(!await isFull(), 'the player decides');
+  await context.close();
+}
+
 (async () => {
   await new Promise((r) => server.listen(0, r));
   const url = `http://localhost:${server.address().port}/`;
@@ -182,6 +265,7 @@ const server = http.createServer((req, res) => {
     await page.click('[data-page="rom-page"]');
     await page.click('#forget-rom');
     await page.waitForSelector('#loader:not([hidden])');
+    await testPhone(browser, url, errors);
   } else {
     console.log('GNG_ROM is not set: the game itself was not tested');
   }

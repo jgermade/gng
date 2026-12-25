@@ -1,6 +1,7 @@
 // The pause menu, over the blurred game. It is used with the keyboard, a gamepad, a mouse or a
 // finger: every option is a real control of the page, and moving around only moves the focus.
 
+import { leftByPlayer } from './fullscreen.js';
 import { DEFAULT_KEYS, exchangeKey, keep, settings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -259,7 +260,10 @@ export function createMenu(game) {
     wanted.catch(() => {}).finally(apply);
   });
   // Escape leaves the full screen without telling the page about the key.
-  document.addEventListener('fullscreenchange', () => { apply(); if (!document.fullscreenElement) open(); });
+  document.addEventListener('fullscreenchange', () => {
+    apply();
+    if (!document.fullscreenElement && leftByPlayer()) open();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) open(); });
 
   for (const button of menu.querySelectorAll('[data-page]')) {

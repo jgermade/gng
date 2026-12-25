@@ -24,7 +24,9 @@ python3 -m http.server -d dist 8000
 ```
 
 Then open <http://localhost:8000> and choose the ZIP of the ROM set. The keys are shown on the
-page, and Escape opens a menu where they can be changed.
+page, and Escape opens a menu where they can be changed. Phones and tablets have touch controls,
+and the game fills the screen while they are held sideways. iPhones only do that when the page is
+opened from the home screen.
 
 ## Documentation
 

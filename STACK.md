@@ -18,7 +18,8 @@ without bundler or npm dependencies.
 | `crates/gng-audio` | Music sequencer and YM2151 synthesizer |
 | `crates/gng-web` | C-ABI exports for JavaScript. Only crate that knows about the browser |
 | `web/` | Page, input, ROM storage and audio thread |
-| `tools/` | Build script and browser test |
+| `tools/` | Build script, browser test and number of the next version |
+| `.github/workflows/` | `build.yml` and `release.yml`, see Releases |
 
 `gng-core` never depends on the renderer, audio or web crates; it reports what should be heard
 through `Game::events`.
@@ -56,6 +57,15 @@ The browser test needs Playwright with Chromium.
   and saves screenshots.
 - `cargo run --release -p gng-audio --example sound -- <zip> s1 5000 out.wav` renders a song
   (`s<n>`) or an effect (`e<n>`).
+
+## Releases
+
+- `build.yml` runs for every commit to `main`: format, lints, tests, build and browser test. It keeps `dist/` as an
+  artifact. **There is no ROM set there, so the tests that need it are skipped**: run them before merging.
+- `release.yml` is run by hand, from `main`, and asks which part of the version to increase. It runs `build.yml`, creates
+  the tag and the release with the build as a ZIP, and publishes it in GitHub Pages.
+- The tags are the versions. The `version` of `Cargo.toml` is not used.
+- Pages must be set once to be published from GitHub Actions (Settings, Pages, Source).
 
 ## Boundaries
 

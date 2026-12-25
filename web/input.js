@@ -3,6 +3,10 @@
 import { settings } from './settings.js';
 
 const BUTTONS = { right: 1, left: 2, down: 4, up: 8, fire: 16, jump: 32, start: 64 };
+// Center of the touch pad without direction, in parts of its width, and how much of a movement
+// must go to a side to count: with a half, diagonals are 30 degrees wide.
+const DEAD_ZONE = 0.1;
+const DIAGONAL = 0.5;
 
 /** The button of the game that a key presses, if any. */
 const buttonOf = (code) => Object.keys(settings.keys).find((name) => settings.keys[name].includes(code));
@@ -25,26 +29,44 @@ export function createInput(touchPanel) {
     tapped |= BUTTONS[name];
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); touches.clear(); });
+  addEventListener('blur', () => { keys.clear(); touches.clear(); paint(); });
 
-  const track = (e) => {
-    const button = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-button]');
-    const name = button?.dataset.button;
-    if (name && touches.get(e.pointerId) !== name) tapped |= BUTTONS[name];
-    touches.set(e.pointerId, name);
+  const pad = touchPanel.querySelector('.pad');
+  /** Directions of a finger that began on the pad, wherever it is now. Also two at once. */
+  const directions = (e) => {
+    const box = pad.getBoundingClientRect();
+    const x = e.clientX - (box.left + box.width / 2);
+    const y = e.clientY - (box.top + box.height / 2);
+    const far = Math.hypot(x, y);
+    if (far < box.width * DEAD_ZONE) return [];
+    const names = [];
+    if (Math.abs(x) > far * DIAGONAL) names.push(x > 0 ? 'right' : 'left');
+    if (Math.abs(y) > far * DIAGONAL) names.push(y > 0 ? 'down' : 'up');
+    return names;
+  };
+  const track = (e, onPad) => {
+    const before = touches.get(e.pointerId)?.names ?? [];
+    const button = document.elementFromPoint(e.clientX, e.clientY)?.closest('.actions [data-button]');
+    // Between two buttons a finger keeps the one it had.
+    const names = onPad ? directions(e) : button ? [button.dataset.button] : before;
+    for (const name of names) if (!before.includes(name)) tapped |= BUTTONS[name];
+    touches.set(e.pointerId, { onPad, names });
     paint();
   };
-  const release = (e) => { touches.delete(e.pointerId); paint(); };
+  const release = (e) => { if (touches.delete(e.pointerId)) paint(); };
+  const touched = () => [...touches.values()].flatMap(({ names }) => names);
   const paint = () => {
-    const held = new Set(touches.values());
-    for (const b of touchPanel.querySelectorAll('[data-button]')) b.classList.toggle('held', held.has(b.dataset.button));
+    const held = touched();
+    for (const b of touchPanel.querySelectorAll('[data-button]')) b.classList.toggle('held', held.includes(b.dataset.button));
   };
   touchPanel.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.target.releasePointerCapture?.(e.pointerId);
-    track(e);
+    track(e, pad.contains(e.target));
   });
-  touchPanel.addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) track(e); });
+  addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) track(e, touches.get(e.pointerId).onPad); });
+  // A long press is not for the menu of the browser.
+  touchPanel.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerup', release);
   addEventListener('pointercancel', release);
 
@@ -72,7 +94,7 @@ export function createInput(touchPanel) {
       stale &= pad;
       let mask = tapped | (pad & ~stale);
       tapped = 0;
-      for (const name of [...keys.values(), ...touches.values()]) mask |= BUTTONS[name] ?? 0;
+      for (const name of [...keys.values(), ...touched()]) mask |= BUTTONS[name] ?? 0;
       return mask;
     },
     /** Forgets what is held, when the game goes on after a pause. */

@@ -1,0 +1,52 @@
+# Checks and builds the web version. Runs for every commit to main, and as a part of release.yml.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      PLAYWRIGHT: 1.63.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lints
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # There is no ROM set here and there must never be one, so the tests that need it do nothing.
+      - name: Tests
+        run: |
+          cargo test --locked
+          echo "::notice::Tests that need the ROM set were skipped. Run them locally with GNG_ROM."
+
+      - name: Build
+        run: tools/build.sh
+
+      - name: Browser test
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" "playwright@$PLAYWRIGHT"
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tools/browser-test.cjs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gng-web
+          path: dist/
+          if-no-files-found: error

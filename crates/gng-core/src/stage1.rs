@@ -81,7 +81,7 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
                 settle(STANDS + 3);
                 Kind::Pigman
             }
-            0x0B02 => {
+            0x0B02 | 0x0B0F => {
                 let from = match x {
                     // Two of them rise on a floor under the one where Arthur walks.
                     3772 => y - 60,

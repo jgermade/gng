@@ -54,10 +54,15 @@ impl Frame {
 
     pub(crate) fn hud(&mut self, game: &Game) {
         let hud = game.hud();
-        self.text(game, 2, 2, "PLAYER-1", LABEL);
-        self.text(game, 2, 3, &format!("{:>8}", hud.score), NUMBER);
+        let wider = (self.width - WIDTH) as i32;
+        self.next_layer();
+        // On a wider screen each part stays at its side.
+        self.spread(wider / 2);
         self.text(game, 20, 2, "TOP SCORE", LABEL);
         self.text(game, 20, 3, &format!("{:>9}", hud.best), NUMBER);
+        self.spread(0);
+        self.text(game, 2, 2, "PLAYER-1", LABEL);
+        self.text(game, 2, 3, &format!("{:>8}", hud.score), NUMBER);
         if !game.is_exploration() {
             // Frame of the time box: codes run in three columns.
             for (row, base) in [(4, 0x262D), (5, 0x263D)] {
@@ -83,7 +88,9 @@ impl Frame {
                 NUMBER,
             );
         }
+        self.center();
         self.weapon(game);
+        self.spread(wider);
         for life in 0..hud.lives.min(5) as i32 {
             for (dx, dy, code) in [
                 (0, 0, 0x2620),
@@ -94,6 +101,7 @@ impl Frame {
                 self.cell(game, 45 - life * 2 + dx, 28 + dy, code, FACE);
             }
         }
+        self.center();
         match game.phase() {
             Phase::Ready if game.phase_time() > 20 => self.centered(game, 18, "READY GO", BOX),
             Phase::Demo if blinks(game.phase_time()) => {
@@ -128,6 +136,7 @@ impl Frame {
 
     /// The weapon and the magic that it has.
     pub(crate) fn weapon(&mut self, game: &Game) {
+        self.next_element();
         let hud = game.hud();
         self.weapon_box(game, hud.weapon, hud.magic.and_then(|m| m.full()));
         if let Some(charge) = hud.magic {
@@ -153,9 +162,11 @@ impl Frame {
     /// Covers the screen with rain.
     pub(crate) fn rain(&mut self, game: &Game) {
         const PALETTE: u16 = 6;
+        self.next_layer();
+        self.spread(0);
         let phase = game.phase_time() / 10 % 4;
         for row in 0..32 {
-            for col in 0..WIDTH as i32 / 8 {
+            for col in 0..=self.width as i32 / 8 {
                 let across = (col + row / 4 * 4) as u16 + phase as u16 * 4;
                 let code = 0x2200 + row as u16 % 4 * 16 + across % 16;
                 self.cell(game, col, row, code, PALETTE);

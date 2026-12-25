@@ -103,11 +103,11 @@ impl Floor {
 
     /// Centers and frames of the tiles on a screen that starts at `left`.
     pub fn tiles(&self, left: i32, width: i32) -> impl Iterator<Item = (i32, i32, u16)> + '_ {
-        let first = left / FLOOR_TILE;
+        let first = left.div_euclid(FLOOR_TILE);
         (first..=first + width / FLOOR_TILE + 1)
             .map(|i| (i * FLOOR_TILE + FLOOR_TILE / 2, i))
             .filter(|(x, _)| x + FLOOR_TILE / 2 <= FLOOR_END)
-            .map(|(x, i)| (x, self.y >> 8, (i % 2) as u16))
+            .map(|(x, i)| (x, self.y >> 8, i.rem_euclid(2) as u16))
     }
 }
 

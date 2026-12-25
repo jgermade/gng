@@ -11,6 +11,8 @@ const KEY_NAMES = {
   ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift',
 };
 const keyName = (code) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+/** Options of the picture, with the names that they have in the settings. */
+const PICTURE = ['shape', 'wide', 'edges', 'pixels'];
 const WAYS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 /** Buttons of the standard gamepad. */
 const PAD = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, start: 9 };
@@ -20,7 +22,7 @@ const REPEAT_EACH = 120;
 
 /**
  * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
- * `setVolume(percent)`, `chooseRom()`, `forgetRom()` and `touch`, the editor of the controls on the screen.
+ * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()` and `touch`, the editor of the controls on the screen.
  */
 export function createMenu(game) {
   const root = document.documentElement;
@@ -39,10 +41,9 @@ export function createMenu(game) {
   }
 
   function apply() {
-    root.style.setProperty('--shape', settings.shape);
-    root.style.setProperty('--pixels', settings.pixels);
+    game.applyPicture();
     game.setVolume(settings.volume);
-    for (const name of ['shape', 'pixels', 'volume']) $(name).value = settings[name];
+    for (const name of [...PICTURE, 'volume']) $(name).value = settings[name];
     $('fullscreen').value = document.fullscreenElement ? 'on' : '';
     for (const row of menu.querySelectorAll('.option')) {
       row.querySelector('b').textContent = row.querySelector('select').selectedOptions[0]?.text ?? '';
@@ -256,7 +257,7 @@ export function createMenu(game) {
   menu.addEventListener('focusin', () => { message = ''; showNote(); });
   addEventListener('pointerdown', (event) => use(event.pointerType === 'touch' ? 'hand' : 'keys'), true);
 
-  for (const name of ['shape', 'pixels']) $(name).addEventListener('change', () => { keep(name, $(name).value); apply(); });
+  for (const name of PICTURE) $(name).addEventListener('change', () => { keep(name, $(name).value); apply(); });
   $('volume').addEventListener('change', () => { keep('volume', Number($('volume').value)); apply(); });
   $('fullscreen-row').hidden = !document.fullscreenEnabled;
   $('fullscreen').addEventListener('change', () => {

@@ -1,7 +1,8 @@
-//! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels.
+//! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels, or wider.
 
 mod hud;
 mod over;
+mod soft;
 mod story;
 mod title;
 mod town;
@@ -18,41 +19,134 @@ use gng_rom::{
 pub const WIDTH: usize = gng_core::SCREEN_W as usize;
 pub const HEIGHT: usize = gng_core::SCREEN_H as usize;
 
+/// Width of the map of the world, which slides.
+const MAP_WIDTH: i32 = 688;
 /// The view is 256 pixels tall in world units; the screen shows its middle 224.
 const HIDDEN_LINES: i32 = 16;
 
 pub struct Frame {
     /// RGBA, row by row from the top.
     pub pixels: Vec<u8>,
+    /// Rounds the steps of the outlines.
+    pub soft: bool,
+    width: usize,
+    /// What is drawn, from back to front: color, and element in the high byte. Zero is empty.
+    /// Without soft edges all goes to the first one.
+    layers: Vec<Vec<u32>>,
+    softener: soft::Softener,
+    /// Layers in use, and the element that is drawn.
+    count: usize,
+    element: u8,
+    /// Where the left edge of the original screen is, and the columns that can be drawn.
+    origin: i32,
+    window: (i32, i32),
 }
 
 impl Default for Frame {
     fn default() -> Self {
         Self {
-            pixels: vec![0xFF; WIDTH * HEIGHT * 4],
+            pixels: Vec::new(),
+            soft: false,
+            width: WIDTH,
+            layers: vec![Vec::new()],
+            softener: soft::Softener::default(),
+            count: 1,
+            element: 1,
+            origin: 0,
+            window: (0, WIDTH as i32),
         }
     }
 }
 
 impl Frame {
-    fn clear(&mut self) {
-        for p in self.pixels.as_chunks_mut::<4>().0 {
-            p.copy_from_slice(&[0, 0, 0, 0xFF]);
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    fn clear(&mut self, width: usize) {
+        self.width = width;
+        self.pixels.resize(width * HEIGHT * 4, 0xFF);
+        self.count = 0;
+        self.next_layer();
+        self.center();
+    }
+
+    /// What comes is in front of all, and the soft edges take it apart.
+    fn next_layer(&mut self) {
+        self.element = 1;
+        if self.count > 0 && !self.soft {
+            return;
+        }
+        self.count += 1;
+        if self.layers.len() < self.count {
+            self.layers.push(Vec::new());
+        }
+        let layer = &mut self.layers[self.count - 1];
+        layer.clear();
+        layer.resize(self.width * HEIGHT, 0);
+    }
+
+    fn next_element(&mut self) {
+        self.element = self.element.checked_add(1).unwrap_or(1);
+    }
+
+    /// Draws in the middle, as wide as the original screen.
+    fn center(&mut self) {
+        self.origin = (self.width - WIDTH) as i32 / 2;
+        self.window = (self.origin, self.origin + WIDTH as i32);
+    }
+
+    /// Draws everywhere, with the left edge of the original screen at `origin`.
+    fn spread(&mut self, origin: i32) {
+        self.origin = origin;
+        self.window = (0, self.width as i32);
+    }
+
+    /// Puts the layers together in `pixels`.
+    fn finish(&mut self) {
+        let layers = &self.layers[..self.count];
+        if self.soft {
+            self.softener.compose(layers, self.width, &mut self.pixels);
+            return;
+        }
+        for (out, color) in self
+            .pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&layers[0])
+        {
+            let [_, r, g, b] = color.to_be_bytes();
+            *out = [r, g, b, 0xFF];
         }
     }
 
     /// Draws one row of palette indices, optionally mirrored.
     fn row(&mut self, x: i32, y: i32, pixels: &[u8], flip: bool, palette: &Palette) {
-        if !(0..HEIGHT as i32).contains(&y) {
+        let x = x + self.origin;
+        let out = x + pixels.len() as i32 <= self.window.0 || x >= self.window.1;
+        if out || !(0..HEIGHT as i32).contains(&y) {
             return;
         }
+        let from = y as usize * self.width;
+        let line = &mut self.layers[self.count - 1][from..from + self.width];
         for i in 0..pixels.len() {
             let color = pixels[if flip { pixels.len() - 1 - i } else { i }];
             let px = x + i as i32;
-            if color != TRANSPARENT && (0..WIDTH as i32).contains(&px) {
-                let at = (y as usize * WIDTH + px as usize) * 4;
-                self.pixels[at..at + 3].copy_from_slice(&palette[usize::from(color)]);
+            if color != TRANSPARENT && (self.window.0..self.window.1).contains(&px) {
+                let [r, g, b] = palette[usize::from(color)];
+                line[px as usize] = u32::from_be_bytes([self.element, r, g, b]);
             }
+        }
+    }
+
+    /// Covers a part of the original screen with black.
+    fn cover(&mut self, columns: std::ops::Range<usize>, lines: std::ops::Range<usize>) {
+        let black = u32::from_be_bytes([self.element, 0, 0, 0]);
+        let left = self.origin as usize;
+        for y in lines {
+            let from = y * self.width + left;
+            self.layers[self.count - 1][from + columns.start..from + columns.end].fill(black);
         }
     }
 
@@ -87,8 +181,13 @@ impl Frame {
         source: impl Fn(u16, usize) -> &'a [u8],
     ) {
         let (cx, cy) = camera;
+        let (left, right) = (
+            cx + self.window.0 - self.origin,
+            cx + self.window.1 - self.origin,
+        );
+        self.next_layer();
         for ty in cy.div_euclid(size)..=(cy + 256).div_euclid(size) {
-            for tx in cx.div_euclid(size)..=(cx + WIDTH as i32).div_euclid(size) {
+            for tx in left.div_euclid(size)..=right.div_euclid(size) {
                 let tile = tile_at(tx * size, ty * size);
                 if tile != Tile::EMPTY {
                     let top = screen_y((ty + 1) * size, cy);
@@ -98,6 +197,7 @@ impl Frame {
                 }
             }
         }
+        self.next_layer();
     }
 
     fn part(
@@ -138,6 +238,7 @@ impl Frame {
     }
 
     fn sprite(&mut self, rom: &Rom, palettes: &[Palette; 32], camera: (i32, i32), sprite: Sprite) {
+        self.next_element();
         let (x, y) = (sprite.x - camera.0, screen_y(sprite.y, camera.1));
         let (mut palettes, mut stone) = (palettes, *palettes);
         if matches!(sprite.image, Image::Table(BRIDGE, _)) {
@@ -183,6 +284,8 @@ impl Frame {
     fn world_map(&mut self, game: &Game) {
         let Some(view) = game.map_view() else { return };
         let (rom, world) = (game.rom(), game.world());
+        let far = (view.camera.0 - self.origin).clamp(0, MAP_WIDTH - self.width as i32);
+        self.spread(view.camera.0 - far);
         self.layer(
             view.camera,
             16,
@@ -204,6 +307,7 @@ impl Frame {
             let at = (x - view.camera.0, screen_y(y, view.camera.1));
             self.part(rom, at.0, at.1, part, false, &world.sprite_palettes);
         }
+        self.center();
         if view.text {
             self.ready(game);
         }
@@ -335,6 +439,7 @@ impl Frame {
     }
 
     fn message(&mut self, rom: &Rom, letters: &[Letter], palettes: &[Palette; 32]) {
+        self.next_layer();
         for Letter { column, row, tile } in letters {
             let (x, y) = (i32::from(*column) * 8, i32::from(*row) * 8 - HIDDEN_LINES);
             self.tile(x, y, 8, *tile, palettes, |line| {
@@ -352,18 +457,10 @@ impl Frame {
             }
             return;
         }
-        let (left, right) = (FRAME.0 * 4, (WIDTH - FRAME.0) * 4);
-        for (y, line) in self
-            .pixels
-            .as_chunks_mut::<{ WIDTH * 4 }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let end = if y < HEIGHT - FRAME.1 { left } else { right };
-            line[..end].as_chunks_mut::<4>().0.fill(BLACK);
-            line[right..].as_chunks_mut::<4>().0.fill(BLACK);
-        }
+        self.next_layer();
+        self.cover(0..FRAME.0, 0..HEIGHT);
+        self.cover(WIDTH - FRAME.0..WIDTH, 0..HEIGHT);
+        self.cover(0..WIDTH, HEIGHT - FRAME.1..HEIGHT);
         self.message(game.rom(), &view.name, &game.level().text_palettes);
     }
 
@@ -375,9 +472,15 @@ impl Frame {
         });
     }
 
+    /// The picture is as wide as the view of the game.
     pub fn draw(&mut self, game: &Game) {
+        self.clear(game.width() as usize);
+        self.screen(game);
+        self.finish();
+    }
+
+    fn screen(&mut self, game: &Game) {
         let (rom, level, camera) = (game.rom(), game.level(), game.camera());
-        self.clear();
         if game.is_black() {
             return;
         }
@@ -423,11 +526,35 @@ impl Frame {
             },
             _ => None,
         };
+        if parade.is_none() {
+            self.spread(camera.0 - game.view().0);
+        }
+        // How much more than the original screen is seen at the right.
+        let right = if parade.is_some() {
+            0
+        } else {
+            self.width as i32 - self.origin - WIDTH as i32
+        };
+        let lake = game.level_index() == FOURTH_LEVEL && over_water(camera, right);
         // The backdrop scrolls at half speed.
         let back = if game.level_index() == FOURTH_LEVEL {
-            crystal_back(camera)
+            crystal_back(camera, lake)
         } else {
             (camera.0 / 2, camera.1 / 2)
+        };
+        // At the sides of the original screen there may be less of it than of the stage: it waits at
+        // its ends until the stage gets there.
+        let back = if lake || parade.is_some() {
+            back
+        } else {
+            let end = (level.size().0 - WIDTH as i32) / 2;
+            // The walls of the tower cover the left end of the third stage.
+            let first = if game.level_index() == THIRD_LEVEL {
+                0
+            } else {
+                self.origin
+            };
+            (back.0.min(end - right).max(first), back.1)
         };
         let shift = parade.as_ref().map_or((0, 0), |v| v.shift);
         let back = (back.0 + shift.0, back.1 + shift.1);
@@ -438,7 +565,8 @@ impl Frame {
         let mut front_palettes = level.front_palettes;
         if first_level {
             flash(rom, &mut back_palettes, time);
-            fade_clouds(&mut back_palettes, camera.0);
+            // Who sees them from further away sees them end before.
+            fade_clouds(&mut back_palettes, camera.0 + 2 * right);
         } else if second_level {
             town::flow(&mut front_palettes, time);
         }
@@ -469,6 +597,11 @@ impl Frame {
         let opened = game.door_open();
         let gate = Gate::of_level(game.level_index());
         let front = |x, y| {
+            let x = if game.level_index() == THIRD_LEVEL {
+                beside_tower(x, y)
+            } else {
+                x
+            };
             let water = first_level && y == WATER_Y && x >= WATER_X;
             if water {
                 water_tile(x, time)
@@ -489,7 +622,13 @@ impl Frame {
                 }
             }
         };
+        let wide = self.width > WIDTH && parade.is_none();
         let back_tile = |x, y| {
+            let x = if wide && first_level {
+                beside_pictures(x, camera.0)
+            } else {
+                x
+            };
             let tile = level.back_tile(x, y);
             if second_level {
                 town::back_tile(rom, tile, x, y, time)
@@ -497,13 +636,12 @@ impl Frame {
                 tile
             }
         };
-        let swapped = game.level_index() == FOURTH_LEVEL && over_water(camera);
-        for is_back in [!swapped, swapped] {
+        for is_back in [!lake, lake] {
             if !is_back {
                 self.layer(camera, 16, &front_palettes, front, |c, r| {
                     rom.tile16_row(c, r)
                 });
-            } else if !(swapped && shell_gone) {
+            } else if !(lake && shell_gone) {
                 self.layer(back, 32, &back_palettes, back_tile, |c, r| {
                     rom.tile32_row(c, r)
                 });
@@ -515,7 +653,11 @@ impl Frame {
                 &mut palettes,
                 LIGHT - parade.as_ref().map_or(0, |v| v.darkness),
             );
-            for (x, y, tile) in town::flames(rom, camera.0, time, game.door_open()) {
+            let shown = (
+                camera.0 + self.window.0 - self.origin,
+                camera.0 + self.window.1 - self.origin,
+            );
+            for (x, y, tile) in town::flames(rom, shown, time, game.door_open()) {
                 let at = (x - camera.0, screen_y(y, camera.1));
                 self.tile(at.0, at.1, 8, tile, &palettes, |row| {
                     rom.tile8_row(tile.code, row)
@@ -531,6 +673,7 @@ impl Frame {
                 fade_out(&mut palettes[i], dead, 60);
             }
         }
+        self.next_layer();
         for sprite in game.sprites() {
             self.sprite(rom, &palettes, camera, sprite);
         }
@@ -544,6 +687,7 @@ impl Frame {
         }
         self.hud(game);
         if game.phase() == Phase::GameOver {
+            self.center();
             self.game_over(game);
         }
     }
@@ -603,7 +747,7 @@ impl Gate {
     fn of_level(index: usize) -> Option<&'static Self> {
         match index {
             0 => Some(&FIRST_GATE),
-            3 => Some(&THIRD_GATE),
+            THIRD_LEVEL => Some(&THIRD_GATE),
             FOURTH_LEVEL => Some(&FOURTH_GATE),
             _ => None,
         }
@@ -618,6 +762,60 @@ impl Gate {
             self.patch
                 .tile(rom, (time / 8).min(FRAMES - 1), column, row)
         })
+    }
+}
+
+/// The backdrop of the first stage ends with pictures of trees and swamps that are as wide as the
+/// original screen needs. A wider one goes on with their other side.
+fn beside_pictures(x: i32, camera_x: i32) -> i32 {
+    /// Where a tree is cut, and how far to its left it is whole.
+    const TREE: (i32, i32) = (1952, 224);
+    const SWAMP: std::ops::Range<i32> = 2048..2336;
+    const WOODS: std::ops::Range<i32> = 2400..2816;
+    /// From here on the trees are not seen, and then the first swamp.
+    const NO_TREES: i32 = 4000;
+    const NO_SWAMP: i32 = 4450;
+    /// Until here the second one is not.
+    const SWAMP_ONLY: i32 = 4250;
+    /// The rock between both swamps covers this part of the screen.
+    const ROCK: i32 = 200;
+    let repeat = |picture: std::ops::Range<i32>| {
+        let width = picture.end - picture.start;
+        picture.start + (x - picture.start).rem_euclid(width)
+    };
+    if x < SWAMP.start && camera_x < NO_TREES {
+        if x < TREE.0 {
+            x
+        } else {
+            x - TREE.1
+        }
+    } else if camera_x < SWAMP_ONLY || camera_x < NO_SWAMP && x - camera_x / 2 < ROCK {
+        repeat(SWAMP)
+    } else {
+        repeat(WOODS)
+    }
+}
+
+/// Number of the third stage in the ROM.
+const THIRD_LEVEL: usize = 3;
+
+/// The tower of the third stage has nothing at its sides, or tiles that were never seen. A wide
+/// screen shows more of its walls there.
+fn beside_tower(x: i32, y: i32) -> i32 {
+    // Where its right wall ends, and how much of it is repeated.
+    let (end, wall) = match y {
+        ..256 => (384, 32),
+        256..512 => (576, 192),
+        512..1024 => (640, 192),
+        // The cave.
+        _ => (i32::MAX, 1),
+    };
+    if x < 0 {
+        x.rem_euclid(48)
+    } else if x >= end {
+        end - wall + (x - end) % wall
+    } else {
+        x
     }
 }
 
@@ -653,13 +851,14 @@ fn shimmer(rom: &Rom, palettes: &mut [Palette; 32], time: u32) {
 
 /// Whether the view shows the water of the fourth stage. The cracks and ends of the shell are
 /// in the layer of the backdrop, which then goes in front and moves with the level.
-fn over_water((x, y): (i32, i32)) -> bool {
-    x >= 3090 && y < 600
+/// Who sees `more` at the right sees the shell before, but only down there.
+fn over_water((x, y): (i32, i32), more: i32) -> bool {
+    x >= 3090 && y < 600 || x >= 3090 - more && y < 300
 }
 
 /// The backdrop of the fourth stage is higher than others.
-fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
-    if over_water(camera) {
+fn crystal_back(camera: (i32, i32), lake: bool) -> (i32, i32) {
+    if lake {
         (camera.0 - 1536, camera.1 + 160)
     } else {
         (camera.0 / 2, camera.1 / 2 + 128)
@@ -668,7 +867,6 @@ fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
 
 /// Black sides and bottom of the scenes of the parade.
 const FRAME: (usize, usize) = (32, 32);
-const BLACK: [u8; 4] = [0, 0, 0, 0xFF];
 
 /// The floor of the last boss is another one when it is already dark, this long after his death.
 const GOLDEN: u32 = 200;
@@ -753,14 +951,28 @@ mod tests {
     #[test]
     fn rows_are_clipped_and_skip_transparent_pixels() {
         let mut f = Frame::default();
-        f.clear();
+        f.clear(WIDTH);
         let mut palette = [[0; 3]; 16];
         palette[1] = [9, 8, 7];
         f.row(-1, 0, &[1, 1, TRANSPARENT, 1], false, &palette);
-        assert_eq!(f.pixels[..12], [9, 8, 7, 255, 0, 0, 0, 255, 9, 8, 7, 255]);
         f.row(0, -1, &[1], false, &palette);
         f.row(WIDTH as i32 - 1, HEIGHT as i32 - 1, &[1, 1], true, &palette);
+        f.finish();
+        assert_eq!(f.pixels[..12], [9, 8, 7, 255, 0, 0, 0, 255, 9, 8, 7, 255]);
         assert_eq!(f.pixels[f.pixels.len() - 4..], [9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn the_original_screen_is_in_the_middle_of_a_wide_one() {
+        let mut f = Frame::default();
+        f.clear(WIDTH + 100);
+        let palette = [[9; 3]; 16];
+        f.row(-1, 0, &[1, 1], false, &palette);
+        f.spread(10);
+        f.row(-1, 0, &[1], false, &palette);
+        f.finish();
+        let lit = (0..WIDTH + 100).filter(|x| f.pixels[x * 4] == 9);
+        assert_eq!(lit.collect::<Vec<_>>(), [9, 50]);
     }
 
     #[test]

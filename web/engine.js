@@ -1,5 +1,6 @@
 // Thin wrapper over the raw exports of the WebAssembly module (crates/gng-web).
 
+/** Width of the original picture. A wider one shows more of the stage at its sides. */
 export const WIDTH = 384;
 export const HEIGHT = 224;
 
@@ -37,9 +38,13 @@ export async function loadEngine(url) {
     },
     /** Whether the title, or the book of "CONTINUE", is shown: both wait for the start button. */
     waitsForStart() { return wasm.waits_for_start() === 1; },
-    /** Draws the current frame into an ImageData. */
+    /** Asks for another width of the picture, and returns the one that it takes. */
+    setWidth(width) { return wasm.set_width(width); },
+    /** Whether the outlines lose their steps. */
+    setSoft(on) { wasm.set_soft(on ? 1 : 0); },
+    /** Draws the current frame into an ImageData of that width. */
     draw(image) {
-      image.data.set(bytes(wasm.draw(), WIDTH * HEIGHT * 4));
+      image.data.set(bytes(wasm.draw(), image.width * HEIGHT * 4));
     },
   };
 }

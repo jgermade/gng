@@ -30,6 +30,7 @@ mod stage5;
 pub mod stage6;
 mod story;
 mod tentacle;
+mod view;
 mod weapons;
 
 pub use demo::blinks;
@@ -43,6 +44,7 @@ pub use over::{Ranking, Row, View as OverView};
 pub use parade::View as ParadeView;
 pub use player::{Armor, Player, Weapon};
 pub use story::{Place as StoryPlace, View as StoryView, CASTLE_CAMERA, WOODS_CAMERA};
+pub use view::WIDEST;
 
 /// Visible area in pixels.
 pub const SCREEN_W: i32 = 384;

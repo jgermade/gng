@@ -214,3 +214,52 @@ fn the_story_is_gray_until_three_years_later() {
     let (all, gray, _) = colors(350);
     assert!(all > 40_000 && gray < all / 5);
 }
+
+#[test]
+fn a_wide_screen_shows_the_same_and_more() {
+    let Some(mut game) = game() else { return };
+    // The second stage has no scene before it.
+    game.step(Input(0));
+    game.step(Input(Input::RIGHT));
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    // Before the text in the middle.
+    let narrow = advance(&mut game, 15);
+    game.set_width(640);
+    let mut wide = Frame::default();
+    wide.draw(&game);
+    assert_eq!((narrow.width(), wide.width()), (WIDTH, 640));
+    // At the beginning of a stage there is nothing at the left. The score and the weapon are at other places.
+    for y in 48..192 {
+        let line = |f: &Frame| f.pixels[y * f.width() * 4..][..WIDTH * 4].to_vec();
+        assert!(line(&narrow) == line(&wide), "line {y}");
+        let more = &wide.pixels[(y * 640 + WIDTH) * 4..(y + 1) * 640 * 4];
+        let lit = more.as_chunks::<4>().0.iter().any(|p| p[..3] != [0; 3]);
+        assert!(lit || y < 150, "line {y} goes on");
+    }
+    wide.soft = true;
+    let hard = wide.pixels.clone();
+    wide.draw(&game);
+    let same = hard
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(wide.pixels.as_chunks::<4>().0);
+    let changed = same.filter(|(a, b)| a != b).count();
+    assert!((5_000..100_000).contains(&changed), "{changed} pixels");
+}
+
+#[test]
+fn the_games_that_play_themselves_do_not_change() {
+    let (Some(mut narrow), Some(mut wide)) = (game(), game()) else {
+        return;
+    };
+    wide.set_width(640);
+    for t in 0..2300 {
+        narrow.step(Input(0));
+        wide.step(Input(0));
+        let place = |g: &Game| (g.phase(), g.player().body.px());
+        assert_eq!(place(&narrow), place(&wide), "frame {t}");
+    }
+    assert_eq!(narrow.phase(), Phase::Demo);
+}

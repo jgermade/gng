@@ -63,6 +63,7 @@ gantt
     section Publishing
     Touch and full screen          :done, m10, 2026-12-25, 1d
     Workflows                      :done, m11, 2026-12-25, 1d
+    Wide screen and soft edges     :done, m13, 2026-12-25, 1d
     First release by the owner     :m12, after m11, 1d
 ```
 

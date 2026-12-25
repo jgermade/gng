@@ -28,7 +28,9 @@ fn advance(game: &mut Game, frames: u32) -> Frame {
 /// Pixels of some screen lines that are not black.
 fn lit(frame: &Frame, lines: std::ops::Range<usize>) -> usize {
     frame.pixels[lines.start * WIDTH * 4..lines.end * WIDTH * 4]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[..3] != [0, 0, 0])
         .count()
 }
@@ -40,10 +42,20 @@ fn the_logo_falls_and_flashes() {
     assert!(lit(&falling, 0..40) > 0);
     assert_eq!(lit(&falling, 40..224), 0, "the letters are still above");
     let flash = advance(&mut game, 55);
-    let white = flash.pixels.chunks_exact(4).filter(|p| p[..3] == [255; 3]);
+    let white = flash
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3] == [255; 3]);
     assert!(white.count() > 10_000);
     let done = advance(&mut game, 200);
-    let white = done.pixels.chunks_exact(4).filter(|p| p[..3] == [255; 3]);
+    let white = done
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3] == [255; 3]);
     assert!(white.count() < 1_000 && lit(&done, 0..120) > 10_000);
 }
 
@@ -56,7 +68,9 @@ fn the_demon_waits_until_the_garden_is_gone() {
     // Nothing in the garden has the blue of the clouds around the demon.
     let blue = |f: &Frame| {
         f.pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[..3] == [0, 0, 85])
             .count()
     };
@@ -97,7 +111,9 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
     let light = |f: &Frame| -> u32 {
         let floor = &f.pixels[floor.start * WIDTH * 4..floor.end * WIDTH * 4];
         floor
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[..3].iter().map(|c| u32::from(*c)).sum::<u32>())
             .sum()
     };
@@ -111,7 +127,9 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
     let red = |f: &Frame| {
         let red = [[255, 0, 0], [221, 0, 0]];
         f.pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| red.iter().any(|c| p[..3] == *c))
             .count()
     };
@@ -180,8 +198,8 @@ fn the_story_is_gray_until_three_years_later() {
     game.tell_story();
     let mut colors = |time: u32| {
         let frame = advance(&mut game, time);
-        let lit = |p: &&[u8]| p[..3] != [0, 0, 0];
-        let pixels: Vec<_> = frame.pixels.chunks_exact(4).filter(lit).collect();
+        let lit = |p: &&[u8; 4]| p[..3] != [0, 0, 0];
+        let pixels: Vec<_> = frame.pixels.as_chunks::<4>().0.iter().filter(lit).collect();
         let gray = pixels.iter().filter(|p| p[0] == p[1] && p[1] == p[2]);
         let red = pixels.iter().filter(|p| p[1] == 0 && p[2] == 0);
         (pixels.len(), gray.count(), red.count())

@@ -26,6 +26,9 @@ through `Game::events`.
 
 ## Verification commands
 
+The version of Rust is fixed in `rust-toolchain.toml`, so that lints are the same in GitHub. Change it on purpose, and fix
+what the new one says.
+
 All must pass. `GNG_ROM` is the path of the ROM set ZIP; **tests that need it are skipped, and
 reported as passed, when it is not set**, so say which way they were run.
 

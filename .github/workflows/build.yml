@@ -19,10 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
-          rustup default stable
+      - name: Install Rust  # the version of rust-toolchain.toml
+        run: rustup toolchain install
 
       - name: Format
         run: cargo fmt --check

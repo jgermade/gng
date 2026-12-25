@@ -7,12 +7,14 @@
 pub mod gfx;
 pub mod level;
 pub mod sprite;
+pub mod text;
 pub mod title;
 mod zip;
 
 pub use gfx::{Palette, Rgb, TRANSPARENT};
 pub use level::Level;
 pub use sprite::{AnimFrame, Part};
+pub use text::Letter;
 
 use std::fmt;
 

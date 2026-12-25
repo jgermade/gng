@@ -128,6 +128,24 @@ impl Rom {
         parts
     }
 
+    /// Like [`figure`](Self::figure), for the ones of the ending: each tile has its own
+    /// attribute, both are counted, and places are relative to the center.
+    pub fn painted_figure(&self, at: u32) -> Vec<Part> {
+        let attr = self.u16(at + 4);
+        if attr & 0xFF00 != 0 {
+            return self.figure(at);
+        }
+        let shape = FIGURE_SHAPES + u32::from(self.u16(at + 2));
+        let place = FIGURE_SHAPES.wrapping_add_signed(self.i16(shape).into());
+        (0..u32::from(self.u16(at)) / 2)
+            .map(|i| {
+                let (x, y) = (self.i16(place + 4 * i), self.i16(place + 4 * i + 2));
+                let (code, attr) = (self.u16(at + 8 + 4 * i), self.u16(at + 10 + 4 * i));
+                Part::new(x.into(), -i32::from(y), code, attr)
+            })
+            .collect()
+    }
+
     pub fn sprite_frame(&self, table: u32, index: u16) -> Vec<Part> {
         let signed = |base: u32, at: u32| base.wrapping_add_signed(i32::from(self.i16(at)));
         let head = signed(table, table + u32::from(index) * 2);

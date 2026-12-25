@@ -5,7 +5,7 @@ written in Rust and compiled to WebAssembly. Graphics, maps, animations and musi
 from the original ROM set, which **is not included**: the player supplies it, and it is
 processed in their browser without being uploaded anywhere.
 
-The five stages and the last boss can be played. The second loop and the ending are missing. See [`ROADMAP/`](ROADMAP/) for the plan.
+The five stages, the last boss and the ending can be played. The second loop is missing. See [`ROADMAP/`](ROADMAP/) for the plan.
 
 ## Build and play
 

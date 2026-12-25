@@ -51,6 +51,20 @@ const EMPTY: u16 = 0x2000;
 const LAVA: u16 = 0x30EE;
 const RIMS: [u16; 2] = [0x30F0, 0x30F1];
 
+/// The whole floor that is there after the boss, in gold.
+pub fn golden_tile(x: i32, y: i32) -> Tile {
+    /// First tile of the floor in the map.
+    const FLOOR: u16 = 0x3020;
+    let row = TOP / 16 - 1 - y.div_euclid(16);
+    if !(0..2).contains(&row) {
+        return Tile::EMPTY;
+    }
+    Tile {
+        code: FLOOR + row as u16 * 8 + x.div_euclid(16).rem_euclid(2) as u16,
+        attr: 0,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Floor {
     /// Frames since each piece broke.

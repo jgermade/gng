@@ -142,7 +142,7 @@ const JAW: u32 = 9;
 /// Frames of his death: when his head goes, when souls begin to fly, and when all is dark.
 const HEAD_GOES: u32 = 83;
 const SOULS: u32 = 126;
-pub const DIES: u32 = 280;
+pub const DIES: u32 = 276;
 
 #[derive(Debug, Clone)]
 struct Arm {

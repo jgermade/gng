@@ -4,7 +4,10 @@ mod hud;
 mod title;
 mod town;
 
-use gng_core::{Background, Game, Image, Phase, Sprite, DEMON_CAMERA, INTRO_CAMERA, LIGHT};
+use gng_core::{
+    stage6, Background, EndingView, Game, Image, Phase, Sprite, COUPLE_CAMERA, DEMON_CAMERA,
+    ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
+};
 use gng_rom::{
     level::{Tile, LEVEL_COUNT},
     Level, Palette, Part, Rom, TRANSPARENT,
@@ -132,23 +135,9 @@ impl Frame {
         }
     }
 
-    fn sprite(
-        &mut self,
-        rom: &Rom,
-        level: &Level,
-        camera: (i32, i32),
-        sprite: Sprite,
-        dying: Option<u32>,
-    ) {
+    fn sprite(&mut self, rom: &Rom, palettes: &[Palette; 32], camera: (i32, i32), sprite: Sprite) {
         let (x, y) = (sprite.x - camera.0, screen_y(sprite.y, camera.1));
-        let mut palettes = &level.sprite_palettes;
-        let mut stone = *palettes;
-        if let Some(dead) = dying {
-            for i in DARKENED {
-                fade_out(&mut stone[i], dead, 60);
-            }
-            palettes = &stone;
-        }
+        let (mut palettes, mut stone) = (palettes, *palettes);
         if matches!(sprite.image, Image::Table(BRIDGE, _)) {
             stone[BRIDGE_PALETTE.0] = rom.palette(BRIDGE_PALETTE.1);
             palettes = &stone;
@@ -161,6 +150,11 @@ impl Frame {
                 for mut part in rom.sprite_frame(table, frame).into_iter().rev() {
                     part.y = -part.y - i32::from(part.h) * 16;
                     part.flip_y = !part.flip_y;
+                    self.part(rom, x, y, part, sprite.flip, palettes);
+                }
+            }
+            Image::Painted(at) => {
+                for part in rom.painted_figure(at).into_iter().rev() {
                     self.part(rom, x, y, part, sprite.flip, palettes);
                 }
             }
@@ -241,8 +235,81 @@ impl Frame {
             }
         }
         for sprite in view.sprites.into_iter().rev() {
-            self.sprite(rom, world, camera, sprite, None);
+            self.sprite(rom, &world.sprite_palettes, camera, sprite);
         }
+    }
+
+    /// The scenes after the last boss.
+    fn ending(&mut self, game: &Game) {
+        let (rom, level) = (game.rom(), game.level());
+        match game.ending_view() {
+            None => {}
+            Some(EndingView::Scene {
+                light,
+                sprites,
+                text,
+            }) => {
+                self.golden_floor(rom, level, ENDING_CAMERA, light);
+                let mut palettes = level.sprite_palettes;
+                for color in &mut palettes[ARTHUR_PALETTE] {
+                    shade(color, light);
+                }
+                for sprite in sprites.into_iter().rev() {
+                    self.sprite(rom, &palettes, ENDING_CAMERA, sprite);
+                }
+                let mut palettes = level.text_palettes;
+                palettes[STORY_COLOR.0][STORY_COLOR.1] = STORY_COLOR.2;
+                dim(&mut palettes, light);
+                for letter in text {
+                    let place = (i32::from(letter.column) * 8, i32::from(letter.row) * 8);
+                    self.tile(
+                        place.0,
+                        place.1 - HIDDEN_LINES,
+                        8,
+                        letter.tile,
+                        &palettes,
+                        |row| rom.tile8_row(letter.tile.code, row),
+                    );
+                }
+            }
+            Some(EndingView::Picture { light, letters }) => {
+                let world = game.world();
+                let mut palettes = world.back_palettes;
+                dim(&mut palettes, light);
+                palettes[END_PALETTE] = [[0; 3]; 16];
+                if letters > 0 {
+                    palettes[END_PALETTE][1..4].copy_from_slice(&END_COLORS);
+                    for color in &mut palettes[END_PALETTE] {
+                        shade(color, letters);
+                    }
+                }
+                self.layer(
+                    COUPLE_CAMERA,
+                    32,
+                    &palettes,
+                    |x, y| world.back_tile(x, y),
+                    |c, r| rom.tile32_row(c, r),
+                );
+                let index = LEVEL_COUNT - 1;
+                let mut palettes = Level::picture_palettes(rom, index);
+                dim(&mut palettes, light);
+                self.layer(
+                    FACE_CAMERA,
+                    8,
+                    &palettes,
+                    |x, y| Level::text_tile(rom, index, x, y),
+                    |c, r| rom.tile8_row(c, r),
+                );
+            }
+        }
+    }
+
+    fn golden_floor(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), light: u32) {
+        let mut palettes = level.front_palettes;
+        dim(&mut palettes, light);
+        self.layer(camera, 16, &palettes, stage6::golden_tile, |c, r| {
+            rom.tile16_row(c, r)
+        });
     }
 
     pub fn draw(&mut self, game: &Game) {
@@ -254,6 +321,14 @@ impl Frame {
         }
         if game.phase() == Phase::Intro {
             self.intro(game);
+            return;
+        }
+        if game.phase() == Phase::Ending {
+            self.ending(game);
+            return;
+        }
+        if game.phase() == Phase::GameOver && game.last_boss_dead().is_some() {
+            self.game_over(game);
             return;
         }
         if game.phase() == Phase::Map {
@@ -349,8 +424,17 @@ impl Frame {
                 });
             }
         }
+        if game.last_boss_dead().is_some_and(|dead| dead >= GOLDEN) {
+            self.golden_floor(rom, level, camera, 0);
+        }
+        let mut palettes = level.sprite_palettes;
+        if let Some(dead) = game.last_boss_dead() {
+            for i in DARKENED {
+                fade_out(&mut palettes[i], dead, 60);
+            }
+        }
         for sprite in game.sprites() {
-            self.sprite(rom, level, camera, sprite, game.last_boss_dead());
+            self.sprite(rom, &palettes, camera, sprite);
         }
         // The original shows the rain instead of the text in one of every five frames.
         if game.pours() && game.phase_time().is_multiple_of(5) {
@@ -477,9 +561,18 @@ fn crystal_back(camera: (i32, i32)) -> (i32, i32) {
     }
 }
 
+/// The floor of the last boss is another one when it is already dark, this long after his death.
+const GOLDEN: u32 = 200;
+/// Palette of the letters of the last picture, and its colors, which are not in the ROM.
+const END_PALETTE: usize = 8;
+const END_COLORS: [[u8; 3]; 3] = [[255, 0, 0], [221, 0, 0], [136, 0, 0]];
+
 /// Palettes of the sprites that get darker when the last boss dies: Arthur and the body of the
 /// boss, but not the fire.
-const DARKENED: [usize; 2] = [0, 23];
+const DARKENED: [usize; 2] = [ARTHUR_PALETTE, 23];
+const ARTHUR_PALETTE: usize = 0;
+/// The only color of the texts that is another one in the ending: palette, place and value.
+const STORY_COLOR: (usize, usize, [u8; 3]) = (2, 3, [136, 102, 0]);
 
 /// When the last boss dies everything goes dark, down to some light in 1/200.
 fn fade_out(palette: &mut Palette, time: u32, least: i32) {

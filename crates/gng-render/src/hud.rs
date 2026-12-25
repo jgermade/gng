@@ -122,9 +122,13 @@ impl Frame {
                     self.centered(game, 16, "THE NEXT STAGE IS NOT READY YET", LABEL);
                 }
             }
-            Phase::GameOver => self.centered(game, 14, "GAME OVER", BOX),
+            Phase::GameOver => self.game_over(game),
             _ => {}
         }
+    }
+
+    pub(crate) fn game_over(&mut self, game: &Game) {
+        self.centered(game, 14, "GAME OVER", BOX);
     }
 
     /// Text over the map of the world.

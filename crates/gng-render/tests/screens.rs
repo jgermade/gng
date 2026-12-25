@@ -67,3 +67,56 @@ fn the_demon_waits_until_the_garden_is_gone() {
     assert_eq!(lit(&night, 0..128), 0);
     assert!(blue(&advance(&mut game, 100)) > 1_000);
 }
+
+#[test]
+fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
+    let Some(mut game) = game() else { return };
+    while game.level_index() != 9 {
+        game.step(Input(0));
+        game.step(Input(Input::RIGHT));
+    }
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    for t in 0..9000 {
+        if game.phase() == Phase::Ending {
+            break;
+        }
+        game.protect(9);
+        let shoot = if t % 12 == 0 { Input::FIRE } else { 0 };
+        let far = game.player().body.px().0 < 370;
+        game.step(Input(if far { Input::RIGHT } else { Input::UP | shoot }));
+    }
+    assert_eq!(game.phase(), Phase::Ending);
+    let floor = 192..224;
+    let dark = advance(&mut game, 1);
+    let day = advance(&mut game, 799);
+    let light = |f: &Frame| -> u32 {
+        let floor = &f.pixels[floor.start * WIDTH * 4..floor.end * WIDTH * 4];
+        floor
+            .chunks_exact(4)
+            .map(|p| p[..3].iter().map(|c| u32::from(*c)).sum::<u32>())
+            .sum()
+    };
+    assert!(light(&dark) > 0 && light(&day) > 2 * light(&dark));
+    // Arthur and the princess stand on the floor, and nothing is written yet.
+    assert!(lit(&day, 150..192) > 500);
+    assert_eq!(lit(&day, 0..100), 0);
+    assert!(lit(&advance(&mut game, 1800), 0..100) > 500);
+    let black = advance(&mut game, 4205);
+    assert_eq!(lit(&black, 0..224), 0);
+    let red = |f: &Frame| {
+        let red = [[255, 0, 0], [221, 0, 0]];
+        f.pixels
+            .chunks_exact(4)
+            .filter(|p| red.iter().any(|c| p[..3] == *c))
+            .count()
+    };
+    let picture = advance(&mut game, 300);
+    assert!(lit(&picture, 0..224) > 15_000);
+    assert!(red(&advance(&mut game, 200)) > red(&picture) + 500);
+    // Any button ends it, and only the text is left.
+    game.step(Input(Input::FIRE));
+    assert_eq!(game.phase(), Phase::GameOver);
+    let over = advance(&mut game, 1);
+    assert!((1..1_000).contains(&lit(&over, 0..224)));
+}

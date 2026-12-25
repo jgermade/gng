@@ -8,6 +8,7 @@
 mod actors;
 mod boss;
 mod camera;
+mod ending;
 mod game;
 mod input;
 mod intro;
@@ -25,6 +26,7 @@ pub mod stage6;
 mod tentacle;
 mod weapons;
 
+pub use ending::{View as EndingView, CAMERA as ENDING_CAMERA, COUPLE_CAMERA, FACE_CAMERA};
 pub use game::{Event, Game, Hud, Phase, EXTRA_LIVES};
 pub use input::Input;
 pub use intro::{Background, View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
@@ -61,6 +63,8 @@ pub enum Image {
     Upside(u32, u16),
     /// Address of a figure of the opening scene.
     Figure(u32),
+    /// Address of a figure of the ending, whose tiles have different colors.
+    Painted(u32),
 }
 
 /// One, in the results of [`sine`].

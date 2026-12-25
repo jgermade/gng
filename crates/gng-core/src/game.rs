@@ -4,6 +4,7 @@ use crate::{
     actors::{fourth, second, third, Actor, Flight, Item, Kind, Path, World},
     boss::{self, Boss},
     camera::Height,
+    ending,
     input::Input,
     intro,
     magic::{Charge, Double, Mirror, Spell},
@@ -44,6 +45,8 @@ pub enum Phase {
     Ready,
     Play,
     Clear,
+    /// The scenes after the last boss.
+    Ending,
     GameOver,
 }
 
@@ -120,6 +123,8 @@ pub enum Event {
     RayFlies,
     FloorBreaks,
     LuciferDies,
+    /// The princess comes back.
+    Ending,
     Clear,
     GameOver,
 }
@@ -294,6 +299,10 @@ impl Game {
     /// What the opening scene shows now, or nothing if the screen is black.
     pub fn intro_view(&self) -> Option<intro::View> {
         intro::view(self.time)
+    }
+    /// What the scenes after the last boss show now, or nothing if the screen is black.
+    pub fn ending_view(&self) -> Option<ending::View> {
+        ending::view(&self.rom, self.time)
     }
     /// What the map shows now, or nothing if the screen is black.
     pub fn map_view(&self) -> Option<map::View> {
@@ -547,6 +556,7 @@ impl Game {
             }
             Phase::Play => self.play(input, pressed),
             Phase::Clear => self.leave(start),
+            Phase::Ending => self.show_ending(start),
             Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
                     self.quit();
@@ -578,6 +588,16 @@ impl Game {
         if intro::is_over(self.time) {
             self.events.push(Event::Appear);
             self.enter(Phase::Ready);
+        }
+    }
+
+    fn show_ending(&mut self, start: bool) {
+        if start {
+            self.time = ending::skip(self.time);
+        }
+        if ending::is_over(self.time) {
+            self.events.push(Event::GameOver);
+            self.enter(Phase::GameOver);
         }
     }
 
@@ -1623,8 +1643,8 @@ impl Game {
         if let Some(dead) = self.last_boss_dead() {
             // The game ends when all is dark.
             if dead >= boss::lucifer::DIES {
-                self.events.push(Event::Blackout);
-                self.quit();
+                self.events.push(Event::Ending);
+                self.enter(Phase::Ending);
             }
             return;
         }

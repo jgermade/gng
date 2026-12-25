@@ -1,7 +1,7 @@
 //! Fights against the last boss with the real ROM, given by the `GNG_ROM` environment variable.
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
-use gng_core::{Event, Game, Image, Input, Phase};
+use gng_core::{EndingView, Event, Game, Image, Input, Phase};
 use gng_rom::Rom;
 
 const LEVEL: usize = 9;
@@ -110,6 +110,30 @@ fn strong_rays_break_the_floor_until_arthur_starts_again() {
     assert_eq!(whole(&g), 15);
 }
 
+/// Counts the letters of each page, and looks for the last picture.
+fn see_the_ending(g: &mut Game) {
+    let (mut pages, mut before, mut pictures) = (Vec::new(), 0, 0);
+    while g.phase() == Phase::Ending {
+        g.step(Input(0));
+        let letters = match g.ending_view() {
+            _ if g.phase() != Phase::Ending => break,
+            Some(EndingView::Scene { text, .. }) => text.len(),
+            Some(EndingView::Picture { .. }) => {
+                pictures += 1;
+                0
+            }
+            None => 0,
+        };
+        if letters < before {
+            pages.push(before);
+        }
+        before = letters;
+    }
+    // The first one is the greeting.
+    assert_eq!(pages[1..], [284, 319, 302]);
+    assert_eq!(pictures, 541);
+}
+
 #[test]
 fn the_last_boss_can_be_beaten() {
     let Some(mut g) = game() else { return };
@@ -138,14 +162,22 @@ fn the_last_boss_can_be_beaten() {
     assert!(won.is_some() && hits >= 14, "{hits} hits");
     let score = g.hud().score;
     assert!(score >= 10_000);
-    // Then all goes dark, and the title comes back.
+    // Then all goes dark, and the princess comes back.
     let clock = g.hud().seconds;
-    for _ in 0..278 {
+    for _ in 0..274 {
         g.step(Input(0));
         assert_eq!((g.phase(), g.hud().seconds), (Phase::Play, clock));
         assert!(g.player().alive());
     }
+    let mut songs = 0;
     for _ in 0..3 {
+        g.step(Input(0));
+        songs += g.events().iter().filter(|e| **e == Event::Ending).count();
+    }
+    assert_eq!((g.phase(), songs), (Phase::Ending, 1));
+    see_the_ending(&mut g);
+    assert_eq!(g.phase(), Phase::GameOver);
+    for _ in 0..902 {
         g.step(Input(0));
     }
     assert_eq!(g.phase(), Phase::Title);

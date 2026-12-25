@@ -310,7 +310,7 @@ impl Actor {
                 let seed = self.home.0 / 8 + self.home.1 / 16;
                 let turn = self.time as i32 * 720 / period + seed * 90;
                 let angle = if seed % 2 == 0 { turn } else { -turn };
-                let shift = self.time as i32 * drift;
+                let shift = self.time as i32 * (drift + w.grade.clam());
                 self.body.x = px(self.home.0) + shift + sine(angle + 180) * 256 / UNIT * radius;
                 self.body.y = px(self.home.1) + sine(angle) * 256 / UNIT * radius;
                 self.cycle(0, 2, 16);

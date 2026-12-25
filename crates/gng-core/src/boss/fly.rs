@@ -6,6 +6,7 @@ use crate::{
     actors::{Actor, Kind, World},
     game::Event,
     physics::{bounds, overlap, Body},
+    rank::changed,
     stage5::{ARENA, BOSS_TRIGGER, SWARM_HEIGHT},
     Image, Sprite,
 };
@@ -62,6 +63,7 @@ const BODY_FRAMES: [u16; 3] = [2, 1, 0];
 /// Where maggots come out, and frames between them.
 const TAIL: (i32, i32) = (-16, -49);
 const MAGGOT_PERIOD: u32 = 30;
+const MAGGOT_SPEED: i32 = 540;
 
 /// Flies of the swarm, and frames between those that follow the same way.
 const SWARM: usize = 30;
@@ -206,7 +208,11 @@ impl Fly {
             if (dx, dy) == (0, 0) || !room(x, &ARENA.0, dx) || !room(y, &ARENA.1, dy) {
                 continue;
             }
-            let speed = if dx != 0 && dy != 0 { SPEED.1 } else { SPEED.0 };
+            let speed = if dx != 0 && dy != 0 {
+                SPEED.1 + w.grade.word(0x4_BD04 + 4, 32)
+            } else {
+                SPEED.0 + w.grade.word(0x4_BD04 + 2, 32)
+            };
             (self.body.vx, self.body.vy) = (dx * speed, dy * speed);
             return;
         }
@@ -235,7 +241,8 @@ impl Fly {
             State::Appears => {
                 if self.time >= GRAY + PALE {
                     self.leg = 0;
-                    self.enter(State::Flies(FLIGHT.0 + w.rng.below(FLIGHT.1)));
+                    let shortest = changed(FLIGHT.0, w.grade.word(0x4_B566, 8));
+                    self.enter(State::Flies(shortest + w.rng.below(FLIGHT.1)));
                 }
             }
             State::Flies(length) => {
@@ -249,7 +256,8 @@ impl Fly {
                 if self.time % MAGGOT_PERIOD == MAGGOT_PERIOD - 5 {
                     let (x, y) = self.body.px();
                     let from = (x + self.side() * TAIL.0, y + TAIL.1);
-                    w.spawned.push(Actor::maggot(from, w.target));
+                    let speed = MAGGOT_SPEED + w.grade.maggot();
+                    w.spawned.push(Actor::maggot(from, w.target, speed));
                     w.events.push(Event::MaggotFalls);
                 }
                 if self.time >= length {

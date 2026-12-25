@@ -5,7 +5,9 @@ use super::{at_time, table, Actor, Kind, World};
 use crate::{
     game::Event,
     physics::{bounds, overlap, Block},
-    px, sine,
+    px,
+    rank::changed,
+    sine,
     stage4::ARTHUR_STANDS,
     Image, Sprite, UNIT,
 };
@@ -275,7 +277,10 @@ impl Actor {
 
     /// Throws a ball at Arthur from a place.
     fn throws(thrower: Thrower, from: (i32, i32), w: &mut World) {
-        let (speed, step) = thrower.aim();
+        let (mut speed, step) = thrower.aim();
+        if thrower == Thrower::Hand {
+            speed += w.grade.coin();
+        }
         let angle = heading(w.target.0 - from.0, w.target.1 - from.1, step);
         let ball = Self::new(Kind::Ball { thrower }, from.0, from.1);
         w.spawned
@@ -290,6 +295,7 @@ impl Actor {
             Kind::Face => {
                 // The wait and the frame in which its mouth closes.
                 let wait = FACE_WAITS[self.age as usize % FACE_WAITS.len()];
+                let wait = changed(wait, w.grade.byte(0x3_EE2E));
                 self.face(w.target.0);
                 self.frame = u16::from(self.stage == 0 || self.time >= 8);
                 if self.time >= wait {
@@ -333,7 +339,7 @@ impl Actor {
                         }
                     }
                     _ => {
-                        let time = self.time % COIN_PERIOD;
+                        let time = self.time % changed(COIN_PERIOD, w.grade.byte(0x3_FDE4));
                         let bent = throws && (60..80).contains(&time);
                         self.frame = if bent {
                             8
@@ -494,7 +500,7 @@ impl Actor {
             },
             louse::CLIMBS => {
                 self.cycle(6, 3, 4);
-                self.body.y += 50;
+                self.body.y += 50 + w.grade.word_by_word(0x4_0D28, 2);
                 match ground {
                     Some(ground) if y >= ground => {
                         self.body.y = px(ground);

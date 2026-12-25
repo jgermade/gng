@@ -6,6 +6,7 @@ use crate::{
     game::Event,
     physics::{bounds, Block},
     px,
+    rank::changed,
     stage::Ending,
     Image, Sprite,
 };
@@ -254,7 +255,9 @@ impl Actor {
                     40..60 | 100..120 => 0,
                     _ => -128,
                 };
+                // The same is added to both, so only those that go to the right are faster.
                 let speed = if self.right { 272 } else { -374 };
+                let speed = speed + w.grade.word(0x3_BC5C, 2);
                 (self.body.vx, self.body.vy) = (speed, slope);
                 self.body.advance();
             }
@@ -313,19 +316,19 @@ impl Actor {
             }
             Kind::Plant => {
                 const BITE: [(u16, u32); 4] = [(2, 6), (3, 4), (4, 11), (0, 9)];
-                const PERIOD: u32 = 132;
+                let period = changed(132, w.grade.byte(0x3_D4E8));
                 self.face(w.target.0);
-                let time = self.time % PERIOD;
+                let time = self.time % period;
                 match time
-                    .checked_sub(PERIOD - 30)
+                    .checked_sub(period - 30)
                     .and_then(|t| at_time(&BITE, t))
                 {
                     Some(step) => self.frame = BITE[step].0,
                     None => self.frame = [0, 1, 2, 1][(time / 9 % 4) as usize],
                 }
-                if time == PERIOD - 9 && dx.abs() < 240 {
+                if time == period - 9 && dx.abs() < 240 {
                     let at = (x, y + 15);
-                    let (vx, vy) = towards(at, w.target, 611);
+                    let (vx, vy) = towards(at, w.target, 611 + w.grade.eye());
                     w.events.push(Event::PlantSpit);
                     w.spawned
                         .push(Actor::new(Kind::Eye, at.0, at.1).moving(vx, vy));

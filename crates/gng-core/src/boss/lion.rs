@@ -5,7 +5,9 @@ use crate::{
     actors::{Actor, Kind, World},
     game::Event,
     physics::{bounds, overlap, Body},
-    px, stage2, Image, Sprite,
+    px,
+    rank::changed,
+    stage2, Image, Sprite,
 };
 use gng_rom::sprite::Bounds;
 
@@ -179,6 +181,7 @@ impl Lion {
                 if self.body.vy <= 0 {
                     self.body.vy = 0;
                     let glide = HIGH_GLIDES[w.rng.below(2) as usize];
+                    let glide = changed(glide, w.grade.half(0x2_A81A));
                     self.enter(State::Glide(glide));
                     let (x, y) = self.body.px();
                     for i in 0..4 {
@@ -233,7 +236,7 @@ impl Lion {
             // Some steps back and some forward, always facing Arthur.
             let forward = self.time < breath || (self.time - breath) / 30 % 2 == 1;
             let way = if forward { self.side() } else { -self.side() };
-            self.body.x += way * PROWL_SPEED;
+            self.body.x += way * (PROWL_SPEED + w.grade.word_by_byte(0x2_A594, 0x2_A5A4));
             self.stay_in_arena();
         }
         if self.time >= end {
@@ -367,6 +370,7 @@ mod tests {
             armor: crate::Armor::Steel,
             drops: [crate::Weapon::Lance; 16],
             chests: &mut 0,
+            grade: crate::rank::tests::grade(),
             rules: crate::actors::ChestRules {
                 halfway: false,
                 cannon: false,

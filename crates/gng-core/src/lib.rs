@@ -17,6 +17,7 @@ mod magic;
 mod map;
 mod physics;
 mod player;
+mod rank;
 mod stage;
 mod stage1;
 mod stage2;

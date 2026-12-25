@@ -1,7 +1,7 @@
 //! Enemies of the fifth stage. Movements, timings and frames were measured from the original.
 
 use super::{fourth::Piece, table, Actor, Kind, World};
-use crate::{game::Event, px, sine, Image, Sprite, UNIT};
+use crate::{game::Event, px, rank::changed, sine, Image, Sprite, UNIT};
 
 /// Pieces of a dragon, and frames from one to the next one.
 const DRAGON_PIECES: usize = 8;
@@ -312,7 +312,7 @@ impl Actor {
                 self.body.vx = cos * FOG_SPEED / UNIT;
                 self.body.vy = sin * FOG_SPEED / UNIT;
                 self.body.advance();
-                if self.time >= FOG_FLIES {
+                if self.time >= changed(FOG_FLIES, w.grade.unsigned(0x3_38CA)) {
                     self.enter(1);
                 }
             }
@@ -480,10 +480,9 @@ impl Actor {
     }
 
     /// Thrown by the boss at Arthur.
-    pub fn maggot(from: (i32, i32), target: (i32, i32)) -> Self {
-        const SPEED: i32 = 540;
+    pub fn maggot(from: (i32, i32), target: (i32, i32), speed: i32) -> Self {
         let (dx, dy) = (target.0 - from.0, target.1 - from.1);
         let distance = (dx * dx + dy * dy).isqrt().max(1);
-        Self::new(Kind::Maggot, from.0, from.1).moving(dx * SPEED / distance, dy * SPEED / distance)
+        Self::new(Kind::Maggot, from.0, from.1).moving(dx * speed / distance, dy * speed / distance)
     }
 }

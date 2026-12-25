@@ -7,6 +7,7 @@ use crate::{
     game::Event,
     physics::{bounds, overlap},
     px,
+    rank::{changed, Grade},
     stage6::{Floor, PIECES as FLOOR_PIECES, TOP as FLOOR_TOP},
     Image, Sprite,
 };
@@ -155,6 +156,8 @@ const COURSES: [Course; 7] = [
     course((1052, -524), 0, (32, -12), 33, (16, 0, 8, 4)),
 ];
 const DOWN: usize = 3;
+/// Table with the speed of a ray for each rank.
+const RAY_SPEEDS: u32 = 0x5_272E;
 
 /// First pictures of the thin and the strong rays, and of the tips of these.
 const THIN: u16 = 48;
@@ -441,14 +444,16 @@ impl Lucifer {
         right: bool,
         image: (u16, u16),
         breaks: Option<usize>,
+        grade: Grade,
     ) {
         let side = if right { -1 } else { 1 };
         let (x, y, hw, hh) = course.harm;
+        let speed = |v: i32| v * grade.scale(RAY_SPEEDS) / 256;
         for i in 0..PIECES {
             let first = i == 0;
             self.rays.push(Ray {
                 at: (px(at.0), px(at.1)),
-                speed: (side * course.speed.0, course.speed.1),
+                speed: (side * speed(course.speed.0), speed(course.speed.1)),
                 image: course.ray + if first { image.1 } else { image.0 },
                 harm: (side * x, y, hw, hh),
                 waits: i * PIECE_GAP,
@@ -461,7 +466,13 @@ impl Lucifer {
         let i = usize::from(right);
         let arm = &mut self.arms[i];
         if arm.rests {
-            if self.time < RISES[i] {
+            // The second one rests less when the game is harder.
+            let rest = if right {
+                changed(RISES[i], w.grade.word(0x5_205A, 2))
+            } else {
+                RISES[i]
+            };
+            if self.time < rest {
                 return;
             }
             arm.rests = false;
@@ -530,7 +541,14 @@ impl Lucifer {
                 (THIN, THIN)
             };
             let course = &COURSES[ball.course];
-            self.shoot(ball.place(right), course, right, image, ball.target);
+            self.shoot(
+                ball.place(right),
+                course,
+                right,
+                image,
+                ball.target,
+                w.grade,
+            );
         }
     }
 
@@ -645,7 +663,7 @@ impl Lucifer {
                 2 => w.events.push(Event::RayGathers),
                 MOUTH_SHOOTS => {
                     // It does not break the floor.
-                    self.shoot(MOUTH, &COURSES[DOWN], false, (STRONG, TIP), None);
+                    self.shoot(MOUTH, &COURSES[DOWN], false, (STRONG, TIP), None, w.grade);
                 }
                 LEANS => self.leans = None,
                 _ => {}

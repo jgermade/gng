@@ -12,6 +12,7 @@ use crate::{
     map,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
+    rank::{changed, Grade, Rank},
     stage::{self, Stage},
     stage1,
     stage2::{self, Sand},
@@ -219,6 +220,7 @@ pub struct Game {
     wind: Rng,
     /// Chests seen since the beginning of the stage.
     chests: u32,
+    rank: Rank,
     /// Times that all the stages were completed.
     rounds: u32,
     events: Vec<Event>,
@@ -287,6 +289,7 @@ impl Game {
             rain: 0,
             wind: Rng::new(0x1A11),
             chests: 0,
+            rank: Rank::new(),
             rounds: 0,
             events: Vec::new(),
         };
@@ -459,6 +462,10 @@ impl Game {
         self.door_wait = 0;
         self.spawn_timer = 60;
         self.chests = 0;
+        if self.enters {
+            let boards = stage6::BOARDS.map(|(x, y, wait)| Actor::new(Kind::Board { wait }, x, y));
+            self.actors.extend(boards.map(|b| (b, None)));
+        }
         self.center_camera();
     }
 
@@ -545,6 +552,7 @@ impl Game {
                     self.select_level(PLAYABLE_LEVELS[next as usize]);
                 } else if start {
                     self.score = 0;
+                    self.rank = Rank::new();
                     self.lives = LIVES;
                     self.next_life = EXTRA_LIVES[0];
                     self.checkpoint = 0;
@@ -625,6 +633,7 @@ impl Game {
     /// Begins another stage. Arthur goes on as he is.
     fn go_to(&mut self, level: usize) {
         self.checkpoint = 0;
+        self.rank.change_stage();
         let armor = self.player.armor;
         self.select_level(level);
         self.player.wear(&self.rom, armor);
@@ -793,6 +802,13 @@ impl Game {
                     only_arthur: true,
                     rise: 0,
                     carry: 0,
+                }),
+                Kind::Board { .. } if a.stage == 0 => self.blocks.push(Block {
+                    left: x - 14,
+                    right: x + 14,
+                    bottom: y - 4,
+                    top: y + 4,
+                    ..Block::default()
                 }),
                 Kind::Plank if a.stage < 2 => self.blocks.push(Block {
                     left: x - 8,
@@ -1040,6 +1056,7 @@ impl Game {
     /// Creates the fixed objects and enemies that are about to come into view.
     fn place_actors(&mut self) {
         let (cx, cy) = self.camera;
+        let more_caterpillars = self.grade().byte(0x3_0EDA).max(0) as usize;
         for (i, p) in self.placements.iter().enumerate() {
             let margin = match p.kind {
                 Kind::Bones { .. } => third::BONES_AHEAD,
@@ -1053,7 +1070,7 @@ impl Game {
                     let long = |k: &Kind| *k == Kind::Caterpillar;
                     if long(&p.kind)
                         && self.actors.iter().filter(|(a, _)| long(&a.kind)).count()
-                            >= stage4::MOST_CATERPILLARS
+                            >= stage4::MOST_CATERPILLARS + more_caterpillars
                     {
                         continue;
                     }
@@ -1150,12 +1167,14 @@ impl Game {
                 born.push(Actor::new(lurker, at.0, at.1));
             }
         }
+        let most = changed(2, self.grade().byte(0x1_C014)) as usize;
+        let sooner = self.grade().word(0x1_C33C, 16);
         if !stage1::REAPERS.contains(&x) {
             self.haunts.clear();
-        } else if alive + self.haunts.len() < 2 {
+        } else if alive + self.haunts.len() < most {
             let pause = 3 + self.rng.below(26);
             let wait = [46, 66, 81, 94][self.rng.below(4) as usize];
-            self.haunts.push(pause + wait);
+            self.haunts.push(changed(pause + wait, sooner));
         }
         for i in (0..self.haunts.len()).rev() {
             self.haunts[i] -= 1;
@@ -1211,8 +1230,9 @@ impl Game {
                 }
             }
         } else if stage2::INSECTS.contains(&x) {
-            self.spawn_timer = 60;
-            if count(|k| *k == Kind::Insect) == 0 {
+            self.spawn_timer = changed(60, self.grade().byte(0x3_BA0C));
+            let most = changed(1, self.grade().byte(0x3_B8C0)) as usize;
+            if count(|k| *k == Kind::Insect) < most {
                 let from_left = self.rng.below(3) == 0;
                 let from = if from_left { cx - 24 } else { cx + SCREEN_W };
                 let height = [0, 53][self.rng.below(2) as usize];
@@ -1229,6 +1249,8 @@ impl Game {
             } else {
                 PAUSES[self.bats % PAUSES.len()]
             };
+            let sooner = self.grade().half(0x4_6C4A);
+            self.spawn_timer = changed(self.spawn_timer, sooner);
             self.bats += 1;
             let pot = self.rng.below(4) == 0;
             let height = self.rng.below(5) as usize;
@@ -1423,6 +1445,7 @@ impl Game {
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
             rules,
+            grade: Grade::new(&self.rom, self.rank),
         };
         for (a, _) in &mut self.actors {
             a.step(&mut world);
@@ -1465,6 +1488,7 @@ impl Game {
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
             rules,
+            grade: Grade::new(&self.rom, self.rank),
         };
         let mut flames = Vec::new();
         for shot in &mut self.shots {
@@ -1542,6 +1566,7 @@ impl Game {
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
             rules,
+            grade: Grade::new(&self.rom, self.rank),
         };
         let hits = self.spell.as_ref().map(|s| s.hits(&self.rom));
         for (actor, slot) in &mut self.actors {
@@ -1709,6 +1734,7 @@ impl Game {
                 self.events.push(Event::GameOver);
                 self.enter(Phase::GameOver);
             } else {
+                self.rank.lose_life(self.rounds);
                 self.reset_stage();
                 if self.is_exploration() {
                     self.events.push(Event::Appear);
@@ -1732,6 +1758,7 @@ impl Game {
             return;
         }
         self.clock = self.clock.saturating_sub(1);
+        self.rank.step();
         let Some(stage) = self.stage() else {
             return;
         };
@@ -1837,6 +1864,23 @@ impl Game {
     #[doc(hidden)]
     pub fn arm(&mut self, weapon: Weapon) {
         self.player.weapon = weapon;
+    }
+
+    /// How hard the game is, from 0 to 120.
+    pub fn rank(&self) -> u32 {
+        self.rank.value()
+    }
+
+    fn grade(&self) -> Grade<'_> {
+        Grade::new(&self.rom, self.rank)
+    }
+
+    /// Lets time pass only for the difficulty, for tests and debugging.
+    #[doc(hidden)]
+    pub fn harden(&mut self, frames: u32) {
+        for _ in 0..frames {
+            self.rank.step();
+        }
     }
 
     /// Changes how many times the stages were completed, for tests.

@@ -12,7 +12,7 @@ pub const LEVEL: usize = 9;
 
 pub const STAGE: Stage = Stage {
     placements: &[],
-    checkpoints: &[(192, 72)],
+    checkpoints: &[(48, 88)],
     time_limits: &[180],
     // The last boss leaves no key: the game ends when he is dead.
     ending: Ending {
@@ -24,7 +24,11 @@ pub const STAGE: Stage = Stage {
 };
 
 /// Arthur runs in to this place by himself.
-pub const ENTRANCE: i32 = 287;
+pub const ENTRANCE: i32 = 190;
+
+/// Boards between the door and the floor: place, and frames until each one falls into the lava.
+pub const BOARDS: [(i32, i32, u32); 4] =
+    [(40, 44, 153), (56, 44, 158), (72, 44, 164), (88, 44, 169)];
 
 /// Points for the last boss.
 pub const BOSS_POINTS: u32 = 10_000;

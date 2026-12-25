@@ -5,7 +5,9 @@ use crate::{
     actors::World,
     game::Event,
     physics::{bounds, overlap, Body},
-    px, sine,
+    px,
+    rank::changed,
+    sine,
     stage3::{ARENA, BOSS_TRIGGER},
     Image, Sprite, UNIT,
 };
@@ -267,7 +269,8 @@ impl Cloud {
                         let (dx, dy) = (x - w.target.0, y - w.target.1);
                         let side = if w.rng.below(2) == 0 { 1 } else { -1 };
                         self.heading = heading_of(-dy * side, dx * side);
-                        self.enter(State::Orbit(ORBIT.0 + w.rng.below(ORBIT.1)));
+                        let shortest = changed(ORBIT.0, w.grade.unsigned(0x2_BD4C));
+                        self.enter(State::Orbit(shortest + w.rng.below(ORBIT.1)));
                     }
                 }
             }
@@ -411,6 +414,7 @@ mod tests {
             armor: crate::Armor::Steel,
             drops: [crate::Weapon::Lance; 16],
             chests: &mut 0,
+            grade: crate::rank::tests::grade(),
             rules: crate::actors::ChestRules {
                 halfway: false,
                 cannon: false,

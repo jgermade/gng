@@ -5,6 +5,7 @@ use crate::{
     actors::{Actor, Kind, World},
     game::Event,
     physics::{bounds, overlap, Body},
+    rank::changed,
     stage1, Image, Sprite,
 };
 use gng_rom::sprite::Bounds;
@@ -296,7 +297,7 @@ impl Shielder {
                 g if g > self.pose => self.pose + 1,
                 g if g < self.pose => self.pose - 1,
                 _ => {
-                    self.breath = 50;
+                    self.breath = changed(50, w.grade.byte(0x2_11CA));
                     self.goal = match (self.pose, self.time / 10 % 3) {
                         (HIGH, 0) => MIDDLE,
                         (HIGH, _) => LOW,
@@ -450,6 +451,7 @@ mod tests {
             armor: crate::Armor::Steel,
             drops: [crate::Weapon::Lance; 16],
             chests: &mut 0,
+            grade: crate::rank::tests::grade(),
             rules: crate::actors::ChestRules {
                 halfway: false,
                 cannon: false,

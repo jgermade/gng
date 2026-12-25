@@ -28,7 +28,7 @@ fn game() -> Option<Game> {
 
 /// Lets Arthur run in.
 fn enter(g: &mut Game) {
-    while g.player().body.px().0 < 287 {
+    while g.player().body.px().0 < 190 {
         g.step(Input(Input::LEFT));
         assert!(g.phase_time() < 200, "at {:?}", g.player().body.px());
     }
@@ -91,6 +91,11 @@ fn strong_rays_break_the_floor_until_arthur_starts_again() {
     enter(&mut g);
     let whole = |g: &Game| g.broken_floor().unwrap().blocks().count();
     let mut noises = 0;
+    // The floor can also break where he stops.
+    while g.player().body.px().0 < 287 {
+        g.protect(9);
+        g.step(Input(Input::RIGHT));
+    }
     for _ in 0..4000 {
         g.protect(9);
         g.step(Input(0));
@@ -195,4 +200,23 @@ fn the_last_boss_can_be_beaten() {
     }
     assert_eq!(g.phase(), Phase::Title);
     assert!(g.hud().best >= score);
+}
+
+#[test]
+fn the_boards_of_the_door_fall_after_arthur() {
+    const BOARD: u32 = 0x3_6816;
+    let Some(mut g) = game() else { return };
+    let boards = |g: &Game| {
+        let board = |s: &&gng_core::Sprite| matches!(s.image, Image::Table(BOARD, _));
+        g.sprites().iter().filter(board).count()
+    };
+    assert_eq!(boards(&g), 4);
+    enter(&mut g);
+    assert_eq!(boards(&g), 4);
+    for _ in 0..200 {
+        g.protect(9);
+        g.step(Input(0));
+    }
+    assert_eq!(boards(&g), 0);
+    assert!(g.player().alive());
 }

@@ -5,7 +5,9 @@ use crate::{
     game::Event,
     physics::{bounds, overlap, Body, Terrain},
     player::{Armor, Weapon},
-    px, sine,
+    px,
+    rank::{changed, Grade},
+    sine,
     tentacle::Tentacle,
     Image, Rng, Sprite, UNIT,
 };
@@ -28,6 +30,7 @@ pub mod table {
     pub const SKULL: u32 = 0x2_7672;
     pub const BLADE: u32 = 0x1_D7D8;
     pub const PLANK: u32 = 0x2_DA1A;
+    pub const BOARD: u32 = 0x3_6816;
     pub const NINJA: u32 = 0x7_07C0;
     pub const PIGMAN: u32 = 0x4_7C2E;
     pub const CHEST: u32 = 0x4_86E2;
@@ -181,6 +184,10 @@ pub enum Kind {
         large: bool,
     },
     Plank,
+    /// Between the door and the floor of the last boss. It holds Arthur for a while.
+    Board {
+        wait: u32,
+    },
     Ninja(Flight),
     Tentacle(Tentacle),
     /// Rain and leaves carried by the wind: only decoration.
@@ -390,6 +397,8 @@ pub struct World<'a> {
     /// Chests seen since the beginning of the stage.
     pub chests: &'a mut u32,
     pub rules: ChestRules,
+    /// How hard the enemies are.
+    pub grade: Grade<'a>,
 }
 
 impl World<'_> {
@@ -856,6 +865,7 @@ impl Actor {
             }
             Kind::Blade { large } => self.blade(large),
             Kind::Plank => self.plank(w),
+            Kind::Board { wait } => self.board(wait),
             Kind::Ninja(flight) => self.ninja(w, flight),
             Kind::Pigman => self.pigman(w, dx, dy),
             Kind::Vomit => {
@@ -992,10 +1002,11 @@ impl Actor {
                         None => self.enter(1),
                     }
                 }
-                self.body.vx = self.side() * 179;
+                let speed = 179 - w.grade.word(0x1_C5E6, 2);
+                self.body.vx = self.side() * speed;
                 let before = self.body;
                 self.fall_or_walk(w, WALKER);
-                let expected = before.x + self.side() * 179;
+                let expected = before.x + self.side() * speed;
                 let blocked = self.body.vy == 0 && (self.body.x - expected).abs() >= px(1) / 2;
                 if blocked || (self.age >= REAPER_WALK && self.body.vy == 0) {
                     self.enter(3);
@@ -1180,7 +1191,8 @@ impl Actor {
             }
             2 => {
                 self.cycle(12, 4, 8);
-                self.body.vx = 416 * self.side();
+                let speed = 416 + w.grade.word_by_address(0x2_C8B6);
+                self.body.vx = speed * self.side();
                 self.body.vy = 0;
                 if !w.terrain.walk(&mut self.body, bounds(0, 0, 6, 14)) {
                     self.enter(3);
@@ -1235,7 +1247,8 @@ impl Actor {
             _ => {
                 self.cycle(0, 4, 10);
                 let before = self.body;
-                self.body.vx = self.side() * 205;
+                let speed = 205 + w.grade.word_by_byte(0x3_0772, 0x3_0782);
+                self.body.vx = self.side() * speed;
                 let walked = w.terrain.walk(&mut self.body, bounds(0, 0, 8, 16));
                 let away = (self.body.px().0 - self.home.0) * self.side();
                 if !walked || away >= RANGE {
@@ -1244,7 +1257,7 @@ impl Actor {
                     }
                     self.right = !self.right;
                 }
-                if self.time >= WALK {
+                if self.time >= changed(WALK, w.grade.byte(0x3_0B96)) {
                     self.enter(1);
                 }
             }
@@ -1305,6 +1318,28 @@ impl Actor {
         }
     }
 
+    /// It falls into the lava by itself after a while.
+    fn board(&mut self, wait: u32) {
+        /// First speed and gravity.
+        const FALL: (i32, i32) = (64, 29);
+        const LAVA: i32 = 34;
+        const SPLASH: u32 = 10;
+        if self.stage == 0 {
+            if let Some(time) = self.time.checked_sub(wait) {
+                self.body.vy = -FALL.0 - FALL.1 * time as i32;
+                self.body.advance();
+                if self.body.px().1 <= LAVA {
+                    self.body.y = px(LAVA);
+                    self.enter(1);
+                    self.frame = 1;
+                }
+            }
+        } else {
+            self.frame = 1 + (self.time / SPLASH) as u16;
+            self.remove |= self.frame > 4;
+        }
+    }
+
     fn pigman(&mut self, w: &mut World, dx: i32, dy: i32) {
         const BODY: Bounds = bounds(0, 0, 10, 24);
         // On its own floor it charges back and forth across Arthur; from above, it is sick on him.
@@ -1320,7 +1355,7 @@ impl Actor {
             pig::WALK | pig::CHARGE => {
                 let (speed, ticks, length) = match self.stage {
                     pig::WALK => (153, 9, 64),
-                    _ => (332, 7, 28),
+                    _ => (332 + w.grade.word(0x4_7A82, 2), 7, 28),
                 };
                 self.frame = [1, 2, 3, 2][(self.time / ticks % 4) as usize];
                 self.body.vx = self.side() * speed;
@@ -1505,6 +1540,7 @@ impl Actor {
             Kind::Skull => table::SKULL,
             Kind::Blade { .. } => table::BLADE,
             Kind::Plank => table::PLANK,
+            Kind::Board { .. } => table::BOARD,
             Kind::Ninja(_) => table::NINJA,
             Kind::Pigman | Kind::Vomit => table::PIGMAN,
             Kind::Chest => table::CHEST,

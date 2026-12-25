@@ -498,9 +498,10 @@ fn plants_come_out_when_arthur_is_near() {
 
 #[test]
 fn reapers_do_not_crowd() {
-    let Some(mut game) = game() else { return };
     let mut most = 0;
     for x in [200, 720, 1000, 1700, 2200] {
+        // A new game, because later there are more.
+        let Some(mut game) = game() else { return };
         game.teleport(x, 100);
         for _ in 0..1500 {
             game.protect(9);

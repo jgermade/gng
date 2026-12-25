@@ -459,6 +459,7 @@ mod tests {
             target: (x, 78),
             floor: None,
             camera: (0, 0),
+            view: (0, 384),
             rng: &mut Rng::new(1),
             events: &mut Vec::new(),
             spawned: Vec::new(),

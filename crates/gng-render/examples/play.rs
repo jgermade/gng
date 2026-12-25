@@ -4,10 +4,11 @@
 //!
 //! The script is a comma separated list of steps:
 //! `<frames>[buttons]` holds buttons (`r l d u f j s`), `@x:y` teleports, `!` saves a PPM
-//! image to `<out-prefix>N.ppm`, `wN` changes the weapon, `g` gives the gold armor, `pN` goes to a scene of the parade, `?` prints the state and `i` toggles invulnerability.
+//! image to `<out-prefix>N.ppm`, `wN` changes the weapon, `g` gives the gold armor, `pN` goes to a scene of the parade, `xN` sets the
+//! width, `e` toggles soft edges, `?` prints the state and `i` toggles invulnerability.
 
 use gng_core::{Armor, Game, Input, Weapon};
-use gng_render::{Frame, HEIGHT, WIDTH};
+use gng_render::{Frame, HEIGHT};
 use gng_rom::Rom;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,12 +26,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             game.teleport(x.parse()?, y.parse()?);
         } else if step == "!" {
             frame.draw(&game);
-            let mut ppm = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
+            let mut ppm = format!("P6 {} {HEIGHT} 255\n", frame.width()).into_bytes();
             ppm.extend(frame.pixels.as_chunks::<4>().0.iter().flat_map(|p| &p[..3]));
             std::fs::write(format!("{prefix}{shots}.ppm"), ppm)?;
             shots += 1;
         } else if let Some(n) = step.strip_prefix('p') {
             game.show_scene(n.parse()?);
+        } else if let Some(n) = step.strip_prefix('x') {
+            game.set_width(n.parse()?);
+        } else if step == "e" {
+            frame.soft = !frame.soft;
         } else if step == "g" {
             game.dress(Armor::Gold);
         } else if step == "i" {

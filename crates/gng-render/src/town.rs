@@ -130,11 +130,11 @@ pub fn front_tile(rom: &Rom, tile: Tile, x: i32, y: i32, time: u32) -> Tile {
 }
 
 /// Small tiles in front of the level: left edge and top in world pixels, and tile.
-/// `open` is the time since the door opened, if it did.
-pub fn flames(rom: &Rom, camera_x: i32, time: u32, open: Option<u32>) -> Vec<(i32, i32, Tile)> {
+/// `shown` are the edges of the screen, and `open` the time since the door opened, if it did.
+pub fn flames(rom: &Rom, shown: (i32, i32), time: u32, open: Option<u32>) -> Vec<(i32, i32, Tile)> {
     let mut out = Vec::new();
     let frame = time / 5;
-    let columns = (camera_x / 8)..=(camera_x / 8 + 48);
+    let columns = (shown.0 / 8)..=(shown.1 / 8);
     for column in columns {
         let x = column * 8;
         if LAVA.contains(&x) {
@@ -204,10 +204,10 @@ mod tests {
     #[test]
     fn lava_only_fills_its_gaps() {
         let rom = Rom::from_regions(vec![0; 0x10_0000], &[]);
-        assert!(flames(&rom, 4000, 0, None).is_empty());
-        assert_eq!(flames(&rom, 5400, 0, None).len(), 49 * 4);
+        assert!(flames(&rom, (4000, 4384), 0, None).is_empty());
+        assert_eq!(flames(&rom, (5400, 5784), 0, None).len(), 49 * 4);
         // The door burns until some frames after it opens.
-        assert!(!flames(&rom, 6300, 0, Some(0)).is_empty());
-        assert!(flames(&rom, 6300, 0, Some(20)).is_empty());
+        assert!(!flames(&rom, (6300, 6684), 0, Some(0)).is_empty());
+        assert!(flames(&rom, (6300, 6684), 0, Some(20)).is_empty());
     }
 }

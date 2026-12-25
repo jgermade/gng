@@ -219,6 +219,24 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
     }
 }
 
+/// Asks for a wider picture, from 384 pixels, and returns the width that it has.
+#[no_mangle]
+pub extern "C" fn set_width(width: u32) -> u32 {
+    with(|s| match &mut s.game {
+        Some(game) => {
+            game.set_width(width.min(10_000) as i32);
+            game.width() as u32
+        }
+        None => 0,
+    })
+}
+
+/// Rounds the steps of the outlines, or shows the pixels of the original.
+#[no_mangle]
+pub extern "C" fn set_soft(on: u32) {
+    with(|s| s.frame.soft = on != 0);
+}
+
 /// Advances one frame with the given buttons (see `gng_core::Input`).
 /// Returns how many sounds to play, found at [`sounds_ptr`].
 #[no_mangle]

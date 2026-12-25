@@ -28,6 +28,9 @@ page, and Escape opens a menu where they can be changed. Phones and tablets have
 whose size and place can be changed in the same menu, and the game fills the screen while they are
 held sideways. iPhones only do that when the page is opened from the home screen.
 
+The menu also has two options that the original does not: a wide screen, on by default, that shows
+more of the stage at the sides, and soft edges, that round the steps of the outlines.
+
 ## Documentation
 
 - [`STACK.md`](STACK.md) — architecture, commands and rules specific to this project.

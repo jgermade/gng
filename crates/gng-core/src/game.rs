@@ -21,6 +21,7 @@ use crate::{
     stage3::{self, Floor},
     stage4, stage5, stage6, story,
     tentacle::Tentacle,
+    view::View,
     weapons::{Hit, Shot},
     Image, Rng, Sprite, SCREEN_W,
 };
@@ -192,6 +193,7 @@ pub struct Game {
     rng: Rng,
     player: Player,
     camera: (i32, i32),
+    view: View,
     height: Height,
     size: (i32, i32),
     actors: Vec<(Actor, Option<usize>)>,
@@ -295,6 +297,7 @@ impl Game {
             previous: Input(0xFF),
             rng: Rng::new(0x6E47),
             camera: (0, 0),
+            view: View::default(),
             height: Height::default(),
             size,
             actors: Vec::new(),
@@ -428,6 +431,34 @@ impl Game {
     pub fn camera(&self) -> (i32, i32) {
         self.camera
     }
+    /// Shows more of the stage at the sides, up to [`WIDEST`](crate::WIDEST) pixels.
+    pub fn set_width(&mut self, width: i32) {
+        self.view = View::new(width);
+        self.view.place(self.camera.0, self.scroll_end());
+    }
+
+    /// Width of the whole picture.
+    pub fn width(&self) -> i32 {
+        self.view.width()
+    }
+
+    /// Left and right edges of the picture in a stage, in world pixels.
+    pub fn view(&self) -> (i32, i32) {
+        self.view.edges()
+    }
+
+    /// The edges for the enemies. The games that play themselves need those of the original, or
+    /// they would go another way.
+    fn edges(&self) -> (i32, i32) {
+        if matches!(self.phase, Phase::Demo | Phase::Parade) {
+            (self.camera.0, self.camera.0 + SCREEN_W)
+        } else {
+            // The tower is not wider than the original screen.
+            let (left, right) = self.view();
+            (left.max(0), right.min(self.scroll_end() + SCREEN_W))
+        }
+    }
+
     pub fn player(&self) -> &Player {
         &self.player
     }
@@ -591,9 +622,10 @@ impl Game {
         }
     }
 
-    fn scroll_x(&self) -> i32 {
+    /// The last place of the camera.
+    fn scroll_end(&self) -> i32 {
         // The view does not show the door of the fourth stage before its boss dies.
-        let end = if self.floor.is_some_and(|f| f.is_in_tower()) {
+        if self.floor.is_some_and(|f| f.is_in_tower()) {
             0
         } else if self.shell_stands() {
             stage4::BOSS_CAMERA
@@ -601,8 +633,11 @@ impl Game {
             stage5::CAMERA_END
         } else {
             self.size.0 - SCREEN_W
-        };
-        (self.player.body.px().0 - SCREEN_W / 2).clamp(0, end)
+        }
+    }
+
+    fn scroll_x(&self) -> i32 {
+        (self.player.body.px().0 - SCREEN_W / 2).clamp(0, self.scroll_end())
     }
 
     /// Whether there is a shell that is alive.
@@ -622,13 +657,16 @@ impl Game {
         let y = self.player.body.px().1;
         self.height = Height::at((y - below).clamp(low, high));
         self.camera = (self.scroll_x(), self.height.px());
+        self.view.place(self.camera.0, self.scroll_end());
     }
 
     fn follow_player(&mut self) {
         let (low, high, below) = self.camera_limits();
         let goal = (self.player.body.px().1 - below).max(low);
         self.height.follow(goal, high, self.player.grounded());
+        let before = self.camera.0;
         self.camera = (self.scroll_x(), self.height.px());
+        self.view.follow(before, self.camera.0, self.scroll_end());
     }
 
     pub fn step(&mut self, input: Input) {
@@ -1178,7 +1216,8 @@ impl Game {
             self.blocks.extend(&legs);
             self.legs = legs;
         }
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, right) = self.edges();
         // One wall of the fifth stage stays while a titan of that room is alive.
         let guards = self.placements.iter().zip(&self.slots);
         let closed = self.level_index == stage5::LEVEL
@@ -1188,7 +1227,7 @@ impl Game {
         let opens = self.level_index == stage5::LEVEL && !closed;
         self.blocks.extend(self.walls.iter().filter(|b| {
             !(opens && stage5::is_guarded(b))
-                && (cx - 160..cx + SCREEN_W + 160).contains(&((b.left + b.right) / 2))
+                && (left - 160..right + 160).contains(&((b.left + b.right) / 2))
                 && b.top > cy - 64
                 && b.bottom < cy + 360
         }));
@@ -1420,7 +1459,8 @@ impl Game {
 
     /// Creates the fixed objects and enemies that are about to come into view.
     fn place_actors(&mut self) {
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, end) = self.edges();
         let more_caterpillars = self.grade().byte(0x3_0EDA).max(0) as usize;
         for (i, p) in self.placements.iter().enumerate() {
             let margin = match p.kind {
@@ -1428,8 +1468,8 @@ impl Game {
                 _ => 48,
             };
             // The original looks at the map each time that a column of tiles comes in.
-            let right = (cx & !15) + SCREEN_W + 32 + margin - 48;
-            let near = (cx - margin..=right).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
+            let right = (left & !15) + (end - left) + 32 + margin - 48;
+            let near = (left - margin..=right).contains(&p.x) && (cy - 32..cy + 340).contains(&p.y);
             match self.slots[i] {
                 Slot::Armed if near => {
                     self.slots[i] = Slot::Used;
@@ -1476,7 +1516,7 @@ impl Game {
             return;
         }
         let (x, y) = self.player.body.px();
-        let cx = self.camera.0;
+        let right = self.edges().1;
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         if stage1::NINJAS.contains(&x) {
             self.spawn_timer = 120;
@@ -1496,7 +1536,7 @@ impl Game {
                 open_at: [73, 91, 109, 139].get(self.rng.below(8) as usize).copied(),
             };
             self.actors
-                .push((Actor::new(Kind::Ninja(flight), cx + SCREEN_W, y), None));
+                .push((Actor::new(Kind::Ninja(flight), right, y), None));
         } else if stage1::TENTACLES.contains(&x) {
             self.spawn_timer = 90 + self.rng.below(80);
             let is_big = |k: &Kind| *k == Kind::Tentacle(Tentacle::new(true));
@@ -1526,6 +1566,7 @@ impl Game {
         const RISES: [i32; 4] = [96, 144, 192, -144];
         const COMES: i32 = 216;
         let (x, y) = self.player.body.px();
+        let comes = COMES + self.edges().1 - (self.camera.0 + SCREEN_W);
         let reaper = |a: &Actor| matches!(a.kind, Kind::Reaper { .. } | Kind::Lurker { .. });
         let mut alive = self.actors.iter().filter(|(a, _)| reaper(a)).count();
         let mut born = Vec::new();
@@ -1557,7 +1598,7 @@ impl Game {
             self.haunts.remove(i);
             let walks = self.rng.below(2) == 0;
             let side = if walks {
-                COMES
+                comes
             } else {
                 RISES[self.rng.below(4) as usize]
             };
@@ -1579,7 +1620,8 @@ impl Game {
     /// The same for the second stage.
     fn spawn_second(&mut self) {
         let (x, y) = self.player.body.px();
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, right) = self.edges();
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         let mut born = Vec::new();
         if self.spawn_timer > 0 {
@@ -1587,7 +1629,7 @@ impl Game {
             self.spawn_timer = 120 + self.rng.below(60);
             if count(|k| matches!(k, Kind::Rock { .. } | Kind::Turtle)) < 3 {
                 let from_left = x > 200 && self.rng.below(4) == 0;
-                let from = if from_left { cx - 8 } else { cx + SCREEN_W };
+                let from = if from_left { left - 8 } else { right };
                 let terrain = Terrain {
                     level: &self.level,
                     blocks: &[],
@@ -1607,7 +1649,7 @@ impl Game {
             let most = changed(1, self.grade().byte(0x3_B8C0)) as usize;
             if count(|k| *k == Kind::Insect) < most {
                 let from_left = self.rng.below(3) == 0;
-                let from = if from_left { cx - 24 } else { cx + SCREEN_W };
+                let from = if from_left { left - 24 } else { right };
                 let height = [0, 53][self.rng.below(2) as usize];
                 let mut insect = Actor::new(Kind::Insect, from, y + height);
                 insect.right = from_left;
@@ -1628,7 +1670,7 @@ impl Game {
             let pot = self.rng.below(4) == 0;
             let height = self.rng.below(5) as usize;
             let from_left = town && self.rng.below(2) == 0;
-            let from = if from_left { cx + 2 } else { cx + SCREEN_W - 2 };
+            let from = if from_left { left + 2 } else { right - 2 };
             born.push(Actor::bat(pot, from, cy, height, from_left));
         }
         if self.fire_timer == 0 && stage2::SPILLS.contains(&x) {
@@ -1646,7 +1688,8 @@ impl Game {
             return;
         }
         let (x, y) = self.player.body.px();
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, right) = self.edges();
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         let born = if stage3::GREMLINS.contains(&x) {
             self.spawn_timer = 60 + self.rng.below(100);
@@ -1656,12 +1699,12 @@ impl Game {
             let pot = self.rng.below(5) == 0;
             // They come from the same places, if the screen shows them.
             let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
-            let nest = stage3::NESTS[place].clamp(cx + 16, cx + SCREEN_W - 16);
+            let nest = stage3::NESTS[place].clamp(left + 16, right - 16);
             let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
             Actor::gremlin_at(pot, false, nest, cy, height)
         } else if stage3::INSECTS.contains(&x) {
             self.spawn_timer = 300;
-            Actor::new(Kind::Insect, cx + SCREEN_W, y)
+            Actor::new(Kind::Insect, right, y)
         } else {
             return;
         };
@@ -1680,10 +1723,11 @@ impl Game {
         if bugs().count() >= stage4::MOST_BUGS {
             return;
         }
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, right) = self.edges();
         let holes: Vec<_> = stage4::HOLES
             .into_iter()
-            .filter(|h| (cx..cx + SCREEN_W).contains(&h.0) && (cy..cy + 224).contains(&h.1))
+            .filter(|h| (left..right).contains(&h.0) && (cy..cy + 224).contains(&h.1))
             .filter(|&h| bugs().all(|b| b.kind == Kind::Bug || b.body.px() != h))
             .collect();
         if holes.is_empty() {
@@ -1699,6 +1743,7 @@ impl Game {
     fn spawn_fifth(&mut self) {
         let (x, y) = self.player.body.px();
         let (cx, cy) = self.camera;
+        let (left, right) = self.edges();
         if stage5::is_gauntlet(x, y) && self.time.is_multiple_of(stage5::VOLLEY_PERIOD) {
             let volley = (self.time / stage5::VOLLEY_PERIOD) as usize % stage5::VOLLEYS.len();
             for &(y, right) in stage5::VOLLEYS[volley] {
@@ -1728,7 +1773,7 @@ impl Game {
             let holes: Vec<_> = stage5::HOLES
                 .into_iter()
                 .filter(|h| {
-                    (cx..cx + SCREEN_W).contains(&h.0)
+                    (left..right).contains(&h.0)
                         && (cy..cy + 224).contains(&h.1)
                         && ((h.0 - x).abs() > 48 || (h.1 - y).abs() > 48)
                 })
@@ -1752,7 +1797,8 @@ impl Game {
             self.gale = self.gale.step(x);
             self.player.wind = self.gale.force();
         }
-        let (cx, cy) = self.camera;
+        let cy = self.camera.1;
+        let (left, right) = self.edges();
         // Arthur starts it and ends it, and it does not stop nor come back if he turns around.
         if !self.rained && x >= stage1::RAIN.end {
             (self.rain, self.rained) = (u32::from(self.rain > 0), true);
@@ -1767,14 +1813,14 @@ impl Game {
         let pause = if self.pours() { 7 } else { 28 };
         if falls && self.wind.below(pause) == 0 {
             let look = [0, 1, 3][self.wind.below(3) as usize];
-            let at = cx + 60 + self.wind.below(400) as i32;
+            let at = left + 60 + self.wind.below((right - left + 16) as u32) as i32;
             self.actors
                 .push((Actor::new(Kind::Drop { look }, at, cy + 258), None));
         }
         if stage1::LEAVES.contains(&x) && self.wind.below(30) == 0 {
             let at = cy + 100 + self.wind.below(110) as i32;
             self.actors
-                .push((Actor::new(Kind::Leaf, cx + SCREEN_W + 8, at), None));
+                .push((Actor::new(Kind::Leaf, right + 8, at), None));
         }
     }
 
@@ -1795,11 +1841,13 @@ impl Game {
             level: &self.level,
             blocks: &blocks,
         };
+        let view = self.edges();
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
             floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
+            view,
             rng: &mut self.rng,
             events: &mut self.events,
             spawned: Vec::new(),
@@ -1842,11 +1890,13 @@ impl Game {
             level: &self.level,
             blocks: &self.blocks,
         };
+        let view = self.edges();
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
             floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
+            view,
             rng: &mut self.rng,
             events: &mut self.events,
             spawned: Vec::new(),
@@ -1858,7 +1908,7 @@ impl Game {
         };
         let mut flames = Vec::new();
         for shot in &mut self.shots {
-            shot.step(&terrain, self.camera, world.target, &mut flames);
+            shot.step(&terrain, view, self.camera.1, world.target, &mut flames);
             if shot.shatters() {
                 world.events.push(Event::Shatter);
             }
@@ -1920,11 +1970,13 @@ impl Game {
             level: &self.level,
             blocks: &self.blocks,
         };
+        let view = self.edges();
         let mut world = World {
             terrain: &terrain,
             target: self.player.body.px(),
             floor: self.floor.map(|f| f.surface()),
             camera: self.camera,
+            view,
             rng: &mut self.rng,
             events: &mut self.events,
             spawned: Vec::new(),
@@ -2174,7 +2226,7 @@ impl Game {
             boss::bridge(from, &mut out);
         }
         if let Some(boss) = &self.boss {
-            if (boss.position().0 - self.camera.0) < SCREEN_W + 160 {
+            if boss.position().0 < self.view().1 + 160 {
                 boss.sprites(&mut out);
             }
         }
@@ -2206,7 +2258,8 @@ impl Game {
             a.extra_sprites(&mut out);
         }
         if let Some(floor) = &self.floor {
-            let tiles = floor.tiles(self.camera.0, SCREEN_W);
+            let (left, right) = self.view();
+            let tiles = floor.tiles(left, right - left);
             out.extend(tiles.map(|(x, y, frame)| Sprite {
                 x,
                 y,

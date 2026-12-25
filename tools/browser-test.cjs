@@ -128,6 +128,8 @@ async function testPhone(browser, url, errors) {
   await holds('jump');
   await touch('touchEnd');
 
+  assert.strictEqual(await page.evaluate(() => document.getElementById('screen').width), 622, 'the stage fills the phone');
+
   // Upright again: the full screen ends, and that is not a reason to stop the game.
   await turn(false);
   await page.waitForFunction(() => document.fullscreenElement === null, null, { timeout: 3000 });
@@ -167,7 +169,7 @@ async function testPhone(browser, url, errors) {
   await new Promise((r) => server.listen(0, r));
   const url = `http://localhost:${server.address().port}/`;
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
   // Listens to whatever the page sends to the speakers.
   await page.addInitScript(() => {
     const connect = AudioNode.prototype.connect;
@@ -251,9 +253,23 @@ async function testPhone(browser, url, errors) {
       const box = document.getElementById('screen').getBoundingClientRect();
       return box.width / box.height;
     });
+    // The picture fills the window until widescreen is off.
+    const width = () => page.evaluate(() => document.getElementById('screen').width);
+    const { width: across, height: down } = page.viewportSize();
+    assert(Math.abs(await ratio() - across / down) < 0.01, `it fills the window (${await ratio()})`);
+    assert(Math.abs(await width() - 384 * across / down / (4 / 3)) <= 2, `with more of the stage (${await width()})`);
+    await press('ArrowDown', 'ArrowRight');
+    assert.strictEqual(await width(), 384, 'widescreen is off');
     assert(Math.abs(await ratio() - 4 / 3) < 0.01);
-    await press('ArrowRight');
+    await press('ArrowUp', 'ArrowRight');
     assert(Math.abs(await ratio() - 384 / 224) < 0.01, 'the pixels are square');
+    const hard = await screen();
+    await press('ArrowDown', 'ArrowDown', 'ArrowRight');
+    assert((await screen()).colors > 2 * hard.colors, 'soft edges have half tones');
+    await shot('menu-soft');
+    await press('ArrowRight');
+    assert.deepStrictEqual(await screen(), hard, 'and without them all is as it was');
+    await press('ArrowUp', 'ArrowRight', 'ArrowUp');
     await press('KeyC');
     await page.waitForTimeout(300);
     await shot('menu-bar');

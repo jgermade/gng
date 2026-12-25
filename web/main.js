@@ -1,8 +1,9 @@
-import { loadEngine, WIDTH, HEIGHT } from './engine.js';
+import { loadEngine } from './engine.js';
 import { createAudio } from './audio.js';
 import { followOrientation } from './fullscreen.js';
 import { createInput } from './input.js';
 import { createMenu } from './menu.js';
+import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
@@ -14,8 +15,7 @@ const engine = loadEngine('gng.wasm');
 // Before the input, to take the fingers while the controls are moved.
 const touch = createTouchEditor();
 const input = createInput($('touch'));
-const context = $('screen').getContext('2d');
-const image = new ImageData(WIDTH, HEIGHT);
+const picture = createPicture($('screen'));
 /** The engine, once it has a ROM. */
 let game = null;
 let paused = false;
@@ -37,6 +37,7 @@ const menu = createMenu({
     game.restart();
     audio?.silence();
   },
+  applyPicture: picture.apply,
   setVolume(percent) { audio?.setVolume(percent); },
   chooseRom() { $('rom').click(); },
   async forgetRom() { await forget(); location.reload(); },
@@ -64,8 +65,7 @@ function run() {
     }
     if (stepped) {
       $('start').hidden = !game.waitsForStart();
-      game.draw(image);
-      context.putImageData(image, 0, 0);
+      picture.draw();
       const best = game.ranking();
       if (String(best) !== ranking) {
         ranking = String(best);
@@ -82,6 +82,7 @@ async function start(bytes) {
   const kept = keptRanking();
   if (kept) loaded.setRanking(kept);
   ranking = String(loaded.ranking());
+  picture.show(loaded);
   if (game) {
     // Every set that is accepted has the same sound.
     audio?.silence();

@@ -390,8 +390,10 @@ pub struct World<'a> {
     pub target: (i32, i32),
     /// Surface of the floor that rises, in the third stage.
     pub floor: Option<i32>,
-    /// Left edge of the screen.
+    /// Bottom left corner of the screen of the original.
     pub camera: (i32, i32),
+    /// Left and right edges of what is seen, which may be more.
+    pub view: (i32, i32),
     pub rng: &'a mut Rng,
     pub events: &'a mut Vec<Event>,
     pub spawned: Vec<Actor>,
@@ -966,7 +968,7 @@ impl Actor {
             }
         }
         // Forget things that are far away; placed ones come back with the level.
-        let (sx, sy) = (self.body.px().0 - w.camera.0, self.body.px().1 - w.camera.1);
+        let (x, sy) = (self.body.px().0, self.body.px().1 - w.camera.1);
         // The windmill is wider than its place.
         // A devil that flies finds Arthur by itself.
         let margin = match self.kind {
@@ -983,8 +985,8 @@ impl Actor {
             Kind::Titan { .. } | Kind::Demon | Kind::Dragon | Kind::Fog => 100,
             _ => 0,
         };
-        self.remove |=
-            !(-96 - margin..480 + margin).contains(&sx) || !(-48 - margin / 2..=460).contains(&sy);
+        let (left, right) = (w.view.0 - 96 - margin, w.view.1 + 96 + margin);
+        self.remove |= !(left..right).contains(&x) || !(-48 - margin / 2..=460).contains(&sy);
     }
 
     fn reaper(&mut self, w: &mut World, stone: bool, dx: i32) {

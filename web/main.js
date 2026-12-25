@@ -4,12 +4,15 @@ import { followOrientation } from './fullscreen.js';
 import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
+import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
 const FRAME_MS = 1000 / 60;
 const $ = (id) => document.getElementById(id);
 
 const engine = loadEngine('gng.wasm');
+// Before the input, to take the fingers while the controls are moved.
+const touch = createTouchEditor();
 const input = createInput($('touch'));
 const context = $('screen').getContext('2d');
 const image = new ImageData(WIDTH, HEIGHT);
@@ -22,6 +25,7 @@ let ranking = '';
 let audio = null;
 
 const menu = createMenu({
+  touch,
   started: () => game !== null,
   waitsForStart: () => game.waitsForStart(),
   pause(on) {
@@ -90,6 +94,7 @@ async function start(bytes) {
   $('loader').hidden = true;
   $('game').hidden = false;
   $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
+  touch.apply();
   $('screen').focus();
   run();
 }

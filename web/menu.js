@@ -20,7 +20,7 @@ const REPEAT_EACH = 120;
 
 /**
  * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
- * `setVolume(percent)`, `chooseRom()` and `forgetRom()`.
+ * `setVolume(percent)`, `chooseRom()`, `forgetRom()` and `touch`, the editor of the controls on the screen.
  */
 export function createMenu(game) {
   const root = document.documentElement;
@@ -117,7 +117,7 @@ export function createMenu(game) {
   }
 
   function open() {
-    if (!game.started() || !menu.hidden) return;
+    if (!game.started() || !menu.hidden || game.touch.isOpen()) return;
     menu.hidden = false;
     root.classList.add('paused');
     game.pause(true);
@@ -215,6 +215,10 @@ export function createMenu(game) {
   // Before the game sees it.
   addEventListener('keydown', (event) => {
     if (!game.started() || event.metaKey || event.altKey) return;
+    if (game.touch.isOpen()) {
+      if (event.code === 'Escape') game.touch.finish();
+      return;
+    }
     if (!menu.hidden) {
       use('keys');
       if (!useKey(event)) return;
@@ -272,6 +276,11 @@ export function createMenu(game) {
   $('open-menu').addEventListener('click', open);
   $('resume').addEventListener('click', close);
   $('restart').addEventListener('click', () => { game.restart(); close(); });
+  $('edit-touch').hidden = !matchMedia('(pointer: coarse)').matches;
+  $('edit-touch').addEventListener('click', () => {
+    menu.hidden = true;
+    game.touch.open(() => { menu.hidden = false; openPage('controls-page'); });
+  });
   $('reset-keys').addEventListener('click', () => { keep('keys', structuredClone(DEFAULT_KEYS)); showKeys(); });
   $('change-rom').addEventListener('click', game.chooseRom);
   $('forget-rom').addEventListener('click', game.forgetRom);

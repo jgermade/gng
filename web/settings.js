@@ -6,7 +6,7 @@ export const DEFAULT_KEYS = {
   up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
   fire: ['KeyX', 'ControlLeft'], jump: ['KeyZ', 'Space'], start: ['Enter'],
 };
-const DEFAULTS = { shape: '4 / 3', pixels: 'pixelated', volume: 100, keys: DEFAULT_KEYS };
+const DEFAULTS = { shape: '4 / 3', pixels: 'pixelated', volume: 100, keys: DEFAULT_KEYS, touch: {} };
 
 function read() {
   // Private windows may refuse storage, and what is stored may be of another version.
@@ -15,7 +15,7 @@ function read() {
 
 export const settings = structuredClone(DEFAULTS);
 for (const [name, value] of Object.entries(read())) {
-  if (name !== 'keys' && typeof value === typeof DEFAULTS[name]) settings[name] = value;
+  if (name !== 'keys' && value !== null && typeof value === typeof DEFAULTS[name]) settings[name] = value;
   if (name !== 'keys') continue;
   for (const [action, codes] of Object.entries(value ?? {})) {
     if (action in DEFAULT_KEYS && Array.isArray(codes)) settings.keys[action] = codes.map(String);

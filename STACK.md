@@ -71,7 +71,8 @@ The browser test needs Playwright with Chromium.
 
 - **Never commit, publish or host the ROM set or anything extracted from it** (images, sounds,
   maps, dumps of tables). Addresses, formats and checksums are fine.
-- The ROM never leaves the player's browser.
+- The ROM never leaves the player's browser. It is kept there in the private file system of the site (OPFS), or in
+  IndexedDB where a page cannot write files.
 - Do not copy code from emulators or disassembled code from the ROM. Observe, describe, and
   write new code.
 - Allowed dependency: `miniz_oxide`. Ask before adding any other.

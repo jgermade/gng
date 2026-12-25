@@ -42,6 +42,12 @@
           <button data-button="jump">Jump</button>
         </div>
       </div>
+      <div id="touch-editor" role="dialog" aria-label="Size and place of the buttons" hidden>
+        <p>Drag each control. The last one takes this size:</p>
+        <input id="touch-size" type="range" min="60" max="180" step="5" value="100" aria-label="Size">
+        <button id="touch-usual">Default</button>
+        <button id="touch-done">Done</button>
+      </div>
     </section>
     <section id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>
       <h2 id="menu-title"></h2>
@@ -72,6 +78,7 @@
           </label>
         </div>
         <div class="page" id="controls-page" data-title="Controls" hidden>
+          <button class="row" id="edit-touch" data-note="Drag them where you want, and choose their size." hidden>Size and place of the buttons</button>
           <div id="controls"></div>
           <button class="row" id="reset-keys">Default keys</button>
         </div>

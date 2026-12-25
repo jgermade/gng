@@ -11,6 +11,12 @@ const DIAGONAL = 0.5;
 /** The button of the game that a key presses, if any. */
 const buttonOf = (code) => Object.keys(settings.keys).find((name) => settings.keys[name].includes(code));
 
+/** From a finger to the center of a control. */
+function distance(e, control) {
+  const box = control.getBoundingClientRect();
+  return Math.hypot(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2));
+}
+
 export function createInput(touchPanel) {
   const keys = new Map();
   const touches = new Map();
@@ -46,20 +52,14 @@ export function createInput(touchPanel) {
   };
   const thumb = ['fire', 'jump'].map((name) => touchPanel.querySelector(`[data-button="${name}"]`));
   /** The button for the right thumb that is nearest to it: nobody looks where it lands. */
-  const nearest = (e) => {
-    const far = (button) => {
-      const box = button.getBoundingClientRect();
-      return Math.hypot(e.clientX - (box.left + box.width / 2), e.clientY - (box.top + box.height / 2));
-    };
-    return thumb.reduce((a, b) => (far(b) < far(a) ? b : a)).dataset.button;
-  };
+  const nearest = (e) => thumb.reduce((a, b) => (distance(e, b) < distance(e, a) ? b : a)).dataset.button;
   /** What a finger works until it is lifted, by where it began. */
   const zoneOf = (e) => {
     if (e.target.closest('[data-button="start"]')) return 'start';
     if (pad.contains(e.target)) return 'pad';
     if (e.target.closest('.actions')) return 'actions';
-    const box = touchPanel.getBoundingClientRect();
-    return e.clientX < box.left + box.width / 2 ? 'pad' : 'actions';
+    // The player may have moved them: it is for the nearest ones.
+    return Math.min(...thumb.map((button) => distance(e, button))) < distance(e, pad) ? 'actions' : 'pad';
   };
   const track = (e, zone) => {
     const before = touches.get(e.pointerId)?.names ?? [];
@@ -80,6 +80,9 @@ export function createInput(touchPanel) {
     track(e, zoneOf(e));
   });
   addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) track(e, touches.get(e.pointerId).zone); });
+  // A fast movement is not a fling of the page: Chromium would take the next tap, on any button, as
+  // the one that stops it.
+  touchPanel.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
   // A long press is not for the menu of the browser.
   touchPanel.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointerup', release);

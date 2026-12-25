@@ -5,12 +5,12 @@ mod title;
 mod town;
 
 use gng_core::{
-    stage6, Background, EndingView, Game, Image, Phase, Sprite, COUPLE_CAMERA, DEMON_CAMERA,
-    ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
+    advice::TILE, stage6, Background, EndingView, Game, Image, Phase, Sprite, COUPLE_CAMERA,
+    DEMON_CAMERA, ENDING_CAMERA, FACE_CAMERA, INTRO_CAMERA, LIGHT,
 };
 use gng_rom::{
     level::{Tile, LEVEL_COUNT},
-    Level, Palette, Part, Rom, TRANSPARENT,
+    Letter, Level, Palette, Part, Rom, TRANSPARENT,
 };
 
 pub const WIDTH: usize = gng_core::SCREEN_W as usize;
@@ -260,17 +260,7 @@ impl Frame {
                 let mut palettes = level.text_palettes;
                 palettes[STORY_COLOR.0][STORY_COLOR.1] = STORY_COLOR.2;
                 dim(&mut palettes, light);
-                for letter in text {
-                    let place = (i32::from(letter.column) * 8, i32::from(letter.row) * 8);
-                    self.tile(
-                        place.0,
-                        place.1 - HIDDEN_LINES,
-                        8,
-                        letter.tile,
-                        &palettes,
-                        |row| rom.tile8_row(letter.tile.code, row),
-                    );
-                }
+                self.message(rom, &text, &palettes);
             }
             Some(EndingView::Picture { light, letters }) => {
                 let world = game.world();
@@ -304,6 +294,48 @@ impl Frame {
         }
     }
 
+    /// The old man, or the lady, in front of the stage.
+    fn advice(&mut self, game: &Game) {
+        let (rom, level, camera) = (game.rom(), game.level(), game.camera());
+        let view = game.advice_view();
+        let mut palettes = level.front_palettes;
+        dim(&mut palettes, view.place);
+        self.layer(
+            camera,
+            16,
+            &palettes,
+            |x, y| level.front_tile(x, y),
+            |c, r| rom.tile16_row(c, r),
+        );
+        let mut palettes = [rom.palette(view.palette()); 32];
+        dim(&mut palettes, view.light);
+        for (row, column) in (0..8).flat_map(|r| (0..12).map(move |c| (r, c))) {
+            let tile = view.tile(column, row);
+            if tile != Tile::EMPTY {
+                let (x, y) = (column as i32 * TILE, row as i32 * TILE - HIDDEN_LINES);
+                self.tile(x, y, TILE, tile, &palettes, |line| {
+                    rom.tile32_row(tile.code, line)
+                });
+            }
+        }
+        for sprite in game.sprites() {
+            self.sprite(rom, &level.sprite_palettes, camera, sprite);
+        }
+        let mut palettes = level.text_palettes;
+        palettes[STORY_COLOR.0][STORY_COLOR.1] = STORY_COLOR.2;
+        dim(&mut palettes, view.light);
+        self.message(rom, &view.text, &palettes);
+    }
+
+    fn message(&mut self, rom: &Rom, letters: &[Letter], palettes: &[Palette; 32]) {
+        for Letter { column, row, tile } in letters {
+            let (x, y) = (i32::from(*column) * 8, i32::from(*row) * 8 - HIDDEN_LINES);
+            self.tile(x, y, 8, *tile, palettes, |line| {
+                rom.tile8_row(tile.code, line)
+            });
+        }
+    }
+
     fn golden_floor(&mut self, rom: &Rom, level: &Level, camera: (i32, i32), light: u32) {
         let mut palettes = level.front_palettes;
         dim(&mut palettes, light);
@@ -321,6 +353,10 @@ impl Frame {
         }
         if game.phase() == Phase::Intro {
             self.intro(game);
+            return;
+        }
+        if game.phase() == Phase::Advice {
+            self.advice(game);
             return;
         }
         if game.phase() == Phase::Ending {
@@ -571,7 +607,7 @@ const END_COLORS: [[u8; 3]; 3] = [[255, 0, 0], [221, 0, 0], [136, 0, 0]];
 /// boss, but not the fire.
 const DARKENED: [usize; 2] = [ARTHUR_PALETTE, 23];
 const ARTHUR_PALETTE: usize = 0;
-/// The only color of the texts that is another one in the ending: palette, place and value.
+/// The only color of the texts that is another one in the story: palette, place and value.
 const STORY_COLOR: (usize, usize, [u8; 3]) = (2, 3, [136, 102, 0]);
 
 /// When the last boss dies everything goes dark, down to some light in 1/200.

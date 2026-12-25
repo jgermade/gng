@@ -1,7 +1,7 @@
 //! Plays the fifth stage with the real ROM, given by the `GNG_ROM` environment variable.
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
-use gng_core::{Event, Game, Image, Input, Phase};
+use gng_core::{Event, Game, Image, Input, Phase, Weapon};
 use gng_rom::Rom;
 
 const LEVEL: usize = 7;
@@ -172,10 +172,8 @@ fn dragons_come_out_of_the_walls() {
     assert!((2..=3).contains(&most), "{most} dragons");
 }
 
-#[test]
-fn the_fly_leaves_a_key() {
-    let Some(mut game) = game() else { return };
-    let g = &mut game;
+/// Beats the boss and takes the key.
+fn take_the_key(g: &mut Game) {
     g.teleport(3200, 1640);
     let (mut last, mut wins) = (0, 0);
     for t in 0..14_000 {
@@ -228,10 +226,63 @@ fn the_fly_leaves_a_key() {
         }
     }
     assert!(g.door_open().is_some(), "no key");
-    // Until there is a second loop, the last boss comes next.
-    assert_eq!(g.next_level(), Some(9));
-    for _ in 0..900 {
+}
+
+#[test]
+fn the_old_man_sends_arthur_back_the_first_time() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    take_the_key(g);
+    assert!(g.events().contains(&Event::Advice));
+    let (mut said, mut before) = (Vec::new(), 0);
+    for _ in 0..4000 {
         g.step(Input(0));
+        let letters = match g.phase() {
+            Phase::Advice => {
+                let at = g.player().body.px();
+                assert!(g.sprites().iter().any(|s| (s.x, s.y) == at));
+                g.advice_view().text.len()
+            }
+            Phase::Clear => continue,
+            _ => 0,
+        };
+        if letters < before {
+            said.push(before);
+        }
+        before = letters;
+        if g.phase() == Phase::Play {
+            break;
+        }
     }
-    assert_eq!(g.level_index(), 9);
+    // What the old man says, and the lady.
+    assert_eq!(said, [166, 148]);
+    assert_eq!((g.phase(), g.level_index()), (Phase::Play, 0));
+}
+
+#[test]
+fn the_last_door_only_opens_for_the_cannon() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.set_rounds(1);
+    take_the_key(g);
+    // Only the old man comes now, and a button makes him go.
+    let mut frames = 0;
+    while g.phase() != Phase::Play {
+        g.step(Input(if frames == 200 { Input::FIRE } else { 0 }));
+        frames += 1;
+        assert!(frames < 600);
+    }
+    assert_eq!(g.level_index(), LEVEL);
+    g.arm(Weapon::Cannon);
+    take_the_key(g);
+    let mut maps = 0;
+    for _ in 0..900 {
+        if g.level_index() == 9 && g.phase() == Phase::Play {
+            break;
+        }
+        g.step(Input(0));
+        maps += usize::from(g.phase() == Phase::Map);
+    }
+    assert_eq!((g.level_index(), maps), (9, 0));
+    assert_eq!(g.hud().weapon, Some(Weapon::Cannon));
 }

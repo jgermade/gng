@@ -1,7 +1,8 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
 use crate::{
-    actors::{fourth, second, third, Actor, Flight, Item, Kind, Path, World},
+    actors::{fourth, second, third, Actor, ChestRules, Flight, Item, Kind, Path, World},
+    advice,
     boss::{self, Boss},
     camera::Height,
     ending,
@@ -17,7 +18,7 @@ use crate::{
     stage3::{self, Floor},
     stage4, stage5, stage6,
     tentacle::Tentacle,
-    weapons::Shot,
+    weapons::{Hit, Shot},
     Image, Rng, Sprite, SCREEN_W,
 };
 use gng_rom::{level::PLAYABLE_LEVELS, sprite::Bounds, Level, Rom};
@@ -45,6 +46,8 @@ pub enum Phase {
     Ready,
     Play,
     Clear,
+    /// The old man sends Arthur back to look for the right weapon.
+    Advice,
     /// The scenes after the last boss.
     Ending,
     GameOver,
@@ -123,6 +126,8 @@ pub enum Event {
     RayFlies,
     FloorBreaks,
     LuciferDies,
+    /// The old man calls Arthur.
+    Advice,
     /// The princess comes back.
     Ending,
     Clear,
@@ -214,6 +219,8 @@ pub struct Game {
     wind: Rng,
     /// Chests seen since the beginning of the stage.
     chests: u32,
+    /// Times that all the stages were completed.
+    rounds: u32,
     events: Vec<Event>,
 }
 
@@ -280,6 +287,7 @@ impl Game {
             rain: 0,
             wind: Rng::new(0x1A11),
             chests: 0,
+            rounds: 0,
             events: Vec::new(),
         };
         game.reset_stage();
@@ -303,6 +311,10 @@ impl Game {
     /// What the scenes after the last boss show now, or nothing if the screen is black.
     pub fn ending_view(&self) -> Option<ending::View> {
         ending::view(&self.rom, self.time)
+    }
+    /// What the old man, or the lady, shows now.
+    pub fn advice_view(&self) -> advice::View {
+        advice::view(&self.rom, self.time)
     }
     /// What the map shows now, or nothing if the screen is black.
     pub fn map_view(&self) -> Option<map::View> {
@@ -336,8 +348,10 @@ impl Game {
             seconds: self.clock.div_ceil(FRAMES_PER_SECOND),
             lives: self.lives.saturating_sub(1),
             weapon: (!self.player.is_duck()).then_some(self.player.weapon),
-            magic: (self.player.armor == Armor::Gold && !self.player.is_duck())
-                .then_some(self.player.charge),
+            magic: (self.player.armor == Armor::Gold
+                && self.player.weapon != Weapon::Cannon
+                && !self.player.is_duck())
+            .then_some(self.player.charge),
         }
     }
 
@@ -534,7 +548,10 @@ impl Game {
                     self.lives = LIVES;
                     self.next_life = EXTRA_LIVES[0];
                     self.checkpoint = 0;
-                    self.player.weapon = Weapon::Lance;
+                    // Who begins with the last boss could not beat him with the lance.
+                    let last = self.level_index == stage6::LEVEL;
+                    self.rounds = u32::from(last);
+                    self.player.weapon = if last { Weapon::Cannon } else { Weapon::Lance };
                     self.reset_stage();
                     self.events.push(Event::Start);
                     if self.level_index == 0 {
@@ -556,6 +573,7 @@ impl Game {
             }
             Phase::Play => self.play(input, pressed),
             Phase::Clear => self.leave(start),
+            Phase::Advice => self.show_advice(start),
             Phase::Ending => self.show_ending(start),
             Phase::GameOver => {
                 if self.time > 120 && start || self.time > 900 {
@@ -591,6 +609,40 @@ impl Game {
         }
     }
 
+    fn show_advice(&mut self, start: bool) {
+        if start {
+            self.time = advice::skip(&self.rom, self.time);
+        }
+        let first = self.rounds == 1;
+        if advice::is_over(&self.rom, self.time, first) {
+            // Later the last stage begins again until Arthur has the weapon.
+            self.go_to(if first { 0 } else { stage5::LEVEL });
+            self.events.push(Event::Appear);
+            self.enter(Phase::Ready);
+        }
+    }
+
+    /// Begins another stage. Arthur goes on as he is.
+    fn go_to(&mut self, level: usize) {
+        self.checkpoint = 0;
+        let armor = self.player.armor;
+        self.select_level(level);
+        self.player.wear(&self.rom, armor);
+    }
+
+    /// True if the last door does not open for Arthur.
+    fn is_sent_back(&self) -> bool {
+        self.level_index == stage5::LEVEL
+            && (self.rounds == 0 || self.player.weapon != Weapon::Cannon)
+    }
+
+    fn chest_rules(&self) -> ChestRules {
+        ChestRules {
+            halfway: self.checkpoint > 0,
+            cannon: self.rounds > 0 && self.player.weapon != Weapon::Cannon,
+        }
+    }
+
     fn show_ending(&mut self, start: bool) {
         if start {
             self.time = ending::skip(self.time);
@@ -622,20 +674,36 @@ impl Game {
     fn leave(&mut self, start: bool) {
         /// Frames until the map.
         const PAUSE: u32 = 3;
+        /// Frames until the old man appears.
+        const CALLS: u32 = 30;
         self.player.safe = 2;
+        if self.is_sent_back() {
+            if self.time > CALLS {
+                self.rounds += 1;
+                // He must not blink while everything is still.
+                self.player.safe = 0;
+                self.enter(Phase::Advice);
+            } else {
+                self.play(Input::default(), Input::default());
+            }
+            return;
+        }
         let stands = self.stage().map_or(0, |s| s.ending.stands);
         let rests = stands + stage::CHEERS;
         if self.time > rests + stage::LEAVES {
             self.door_wait += 1;
             if let Some(next) = self.next_level() {
                 if self.door_wait > PAUSE {
-                    self.checkpoint = 0;
-                    // Arthur goes on as he is.
-                    let armor = self.player.armor;
-                    self.select_level(next);
-                    self.player.wear(&self.rom, armor);
-                    self.events.push(Event::Blackout);
-                    self.enter(Phase::Map);
+                    self.go_to(next);
+                    if next == stage6::LEVEL {
+                        // He is behind the door.
+                        self.rounds += 1;
+                        self.events.push(Event::Appear);
+                        self.enter(Phase::Ready);
+                    } else {
+                        self.events.push(Event::Blackout);
+                        self.enter(Phase::Map);
+                    }
                 }
             } else if self.door_wait > 60 && start || self.door_wait > 600 {
                 // The next stage does not exist yet.
@@ -788,11 +856,15 @@ impl Game {
             // The double throws too. A sword only turns around its owner.
             let double = self.double.as_ref().and_then(Double::hand);
             if let Some((x, y)) = double.filter(|_| self.player.weapon != Weapon::Sword) {
-                let mut echo = Shot::new(self.player.weapon, Throw { x, y, ..throw });
+                let mut echo = Shot::new(self.player.weapon, Throw { x, y, ..throw }, true);
                 echo.echo = true;
                 self.shots.push(echo);
             }
-            self.shots.push(Shot::new(self.player.weapon, throw));
+            self.shots.push(Shot::new(
+                self.player.weapon,
+                throw,
+                self.player.armor == Armor::Gold,
+            ));
             self.events.push(Event::Throw);
         }
         if was_grounded && self.player.body.vy > 0 {
@@ -1334,6 +1406,7 @@ impl Game {
             .filter(|b| !b.only_arthur)
             .copied()
             .collect();
+        let rules = self.chest_rules();
         let terrain = Terrain {
             level: &self.level,
             blocks: &blocks,
@@ -1349,6 +1422,7 @@ impl Game {
             armor: self.player.armor,
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
+            rules,
         };
         for (a, _) in &mut self.actors {
             a.step(&mut world);
@@ -1374,6 +1448,7 @@ impl Game {
     }
 
     fn step_shots(&mut self) {
+        let rules = self.chest_rules();
         let terrain = Terrain {
             level: &self.level,
             blocks: &self.blocks,
@@ -1389,6 +1464,7 @@ impl Game {
             armor: self.player.armor,
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
+            rules,
         };
         let mut flames = Vec::new();
         for shot in &mut self.shots {
@@ -1404,6 +1480,7 @@ impl Game {
                 .boss
                 .as_mut()
                 .and_then(|b| b.struck(at, bounds, shot.power()));
+            let mut killed = false;
             let hit = self.actors.iter_mut().find_map(|(a, slot)| {
                 (!a.remove && a.struck(&self.rom, at, bounds)).then_some((a, slot))
             });
@@ -1414,14 +1491,15 @@ impl Game {
                     Event::Clang
                 });
             } else if let Some((actor, slot)) = hit {
-                let killed = actor.damage(&mut world, shot.power());
+                killed = actor.damage(&mut world, shot.power());
                 if killed {
                     self.score += actor.score();
                 }
                 if let (true, Some(slot)) = (actor.remove, *slot) {
                     self.slots[slot] = Slot::Killed;
                 }
-                if actor.remove || killed {
+                killed |= actor.remove;
+                if killed {
                     world.events.push(Event::Kill);
                 } else if world.events.last() != Some(&Event::BossHit) {
                     world.events.push(Event::Clang);
@@ -1429,13 +1507,13 @@ impl Game {
             } else {
                 continue;
             }
-            shot.hit();
-            let spark = Kind::Effect {
-                table: crate::actors::table::SPARK,
-                first: 2,
-                last: 4,
-                ticks: 3,
+            let hit = match (struck, killed) {
+                (Some(_), _) => Hit::Boss,
+                (_, true) => Hit::Killed,
+                _ => Hit::Survived,
             };
+            shot.hit(hit);
+            let spark = shot.spark();
             world.spawned.push(Actor::new(spark, at.0, at.1));
         }
         let spawned = world.spawned;
@@ -1447,6 +1525,7 @@ impl Game {
 
     /// Spells hit everything they touch, and the mirror stops and hurts who runs into it.
     fn strike_with_magic(&mut self) {
+        let rules = self.chest_rules();
         let terrain = Terrain {
             level: &self.level,
             blocks: &self.blocks,
@@ -1462,6 +1541,7 @@ impl Game {
             armor: self.player.armor,
             drops: drops(&self.rom, self.player.weapon),
             chests: &mut self.chests,
+            rules,
         };
         let hits = self.spell.as_ref().map(|s| s.hits(&self.rom));
         for (actor, slot) in &mut self.actors {
@@ -1548,6 +1628,9 @@ impl Game {
                 self.player.wear(&self.rom, Armor::Steel);
             }
             self.events.push(Event::Pickup);
+            if self.is_sent_back() {
+                self.events.push(Event::Advice);
+            }
             self.enter(Phase::Clear);
             return;
         }
@@ -1754,6 +1837,12 @@ impl Game {
     #[doc(hidden)]
     pub fn arm(&mut self, weapon: Weapon) {
         self.player.weapon = weapon;
+    }
+
+    /// Changes how many times the stages were completed, for tests.
+    #[doc(hidden)]
+    pub fn set_rounds(&mut self, rounds: u32) {
+        self.rounds = rounds;
     }
 
     /// Gives points, for tests.

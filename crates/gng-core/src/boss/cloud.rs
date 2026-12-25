@@ -411,6 +411,10 @@ mod tests {
             armor: crate::Armor::Steel,
             drops: [crate::Weapon::Lance; 16],
             chests: &mut 0,
+            rules: crate::actors::ChestRules {
+                halfway: false,
+                cannon: false,
+            },
         };
         boss.step(&mut world);
         events

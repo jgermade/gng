@@ -2,6 +2,7 @@
 //! original for each weapon.
 
 use crate::{
+    actors::Kind,
     physics::{Body, Terrain},
     player::{Aim, Throw, Weapon},
     px, Image, Sprite,
@@ -15,6 +16,7 @@ mod table {
     pub const SWORD: u32 = 0x7_1152;
     pub const AXE: u32 = 0x7_11BA;
     pub const DISC: u32 = 0x7_12BC;
+    pub const CANNON: u32 = 0x7_16D0;
 }
 
 const BOTTLE_GRAVITY: i32 = -102;
@@ -28,8 +30,41 @@ const FLAME_TIME: u32 = 40;
 /// Frames before a weapon that goes through things can hit again.
 const PIERCE_TIME: u32 = 10;
 
+/// What a shot found in its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Killed,
+    Survived,
+    Boss,
+}
+
+/// The ball of the cannon grows in the hands of Arthur in four pictures. Frames of each one, and
+/// place of the ball ahead of him and over him: standing, ducking, shooting up and down.
+const GROWS: [u32; 4] = [3, 2, 2, 4];
+const GROWS_LOW: [u32; 4] = [3, 2, 4, 4];
+const GROWTH: u32 = 11;
+const GROWTH_LOW: u32 = 13;
+const BALLS: [[(i32, i32); 4]; 4] = [
+    [(-8, -8), (-24, 0), (-8, 8), (8, 8)],
+    [(-11, -24), (-27, -16), (-11, -8), (3, -8)],
+    [(11, -3), (-5, -12), (-13, -11), (0, 2)],
+    [(-5, -4), (-21, 4), (-5, 12), (-10, 0)],
+];
+/// Then it flies in three stretches, each one slower and weaker: frames and power. Its speeds,
+/// in 1/256 of a pixel, are forward and vertical, without and with the gold armor.
+const STRETCHES: [(u32, u8); 3] = [(7, 3), (9, 2), (14, 1)];
+const BALL_SPEEDS: [[[i32; 3]; 2]; 2] = [
+    [[1280, 1024, 896], [1152, 896, 768]],
+    [[1792, 1664, 1024], [1536, 1408, 1024]],
+];
+const BALL_LIVES: u32 = 30;
+/// Frames of each picture while it flies.
+const SHRINKS: [u32; 12] = [4, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
+    /// The ball of the cannon is not ready yet.
+    Growing,
     Flying,
     /// The disc rolls on the ground.
     Rolling,
@@ -52,6 +87,8 @@ pub struct Shot {
     pub remove: bool,
     /// Thrown by the double: it does not count for the limit.
     pub echo: bool,
+    /// Thrown with the gold armor, which only the cannon notices.
+    gold: bool,
 }
 
 impl Shot {
@@ -69,7 +106,7 @@ impl Shot {
         self.state != State::Flame && !self.echo
     }
 
-    pub fn new(weapon: Weapon, throw: Throw) -> Self {
+    pub fn new(weapon: Weapon, throw: Throw, gold: bool) -> Self {
         let side = if throw.left { -1 } else { 1 };
         let (dx, dy) = match (throw.aim, weapon, throw.low) {
             (Aim::Forward, Weapon::Lance, false) => (14, 6),
@@ -90,11 +127,11 @@ impl Shot {
             (Aim::Down, Weapon::Lance | Weapon::Dagger, _) => (0, -5),
             (Aim::Down, Weapon::Fire, _) => (0, -16),
             (Aim::Down, Weapon::Axe | Weapon::Disc, _) => (0, 3),
-            (_, Weapon::Sword, _) => (0, 0),
+            (_, Weapon::Sword | Weapon::Cannon, _) => (0, 0),
         };
         let mut body = Body::at(throw.x + side * dx, throw.y + dy);
         (body.vx, body.vy) = match (throw.aim, weapon) {
-            (_, Weapon::Sword) | (Aim::Down, Weapon::Fire) => (0, 0),
+            (_, Weapon::Sword | Weapon::Cannon) | (Aim::Down, Weapon::Fire) => (0, 0),
             (Aim::Forward, Weapon::Lance | Weapon::Dagger) => (side * px(6), 0),
             (Aim::Forward, Weapon::Fire) => (side * 921, 256),
             (Aim::Forward, Weapon::Axe) => (side * 1254, 249),
@@ -111,11 +148,16 @@ impl Shot {
             aim: throw.aim,
             left: throw.left,
             low: throw.low,
-            state: State::Flying,
+            state: if weapon == Weapon::Cannon {
+                State::Growing
+            } else {
+                State::Flying
+            },
             time: 0,
             spent: 0,
             remove: false,
             echo: false,
+            gold,
         }
     }
 
@@ -131,20 +173,53 @@ impl Shot {
             spent: 0,
             remove: false,
             echo: false,
+            gold: false,
         }
     }
 
     pub fn power(&self) -> u8 {
-        if self.weapon == Weapon::Sword {
-            2
-        } else {
-            1
+        match self.weapon {
+            Weapon::Sword => 2,
+            Weapon::Cannon => STRETCHES[self.stretch()].1,
+            _ => 1,
+        }
+    }
+
+    /// Part of the flight of the ball.
+    fn stretch(&self) -> usize {
+        if self.state == State::Growing {
+            return 0;
+        }
+        let mut left = self.time;
+        let ends = |(frames, _): &(u32, u8)| {
+            let here = left < *frames;
+            left = left.saturating_sub(*frames);
+            here
+        };
+        STRETCHES.iter().position(ends).unwrap_or(2)
+    }
+
+    /// What is seen where it hits.
+    pub fn spark(&self) -> Kind {
+        let (table, first, ticks) = match (self.weapon, self.aim) {
+            (Weapon::Cannon, Aim::Forward) => (table::CANNON, 29, 7),
+            (Weapon::Cannon, _) => (table::CANNON, 35, 7),
+            _ => (crate::actors::table::SPARK, 2, 3),
+        };
+        Kind::Effect {
+            table,
+            first,
+            last: first + 2,
+            ticks,
         }
     }
 
     /// Called when it hits something.
-    pub fn hit(&mut self) {
+    pub fn hit(&mut self, hit: Hit) {
         match self.weapon {
+            // Goes on after a kill. On a boss it is still seen, but does nothing else.
+            Weapon::Cannon if hit == Hit::Killed => self.spent = PIERCE_TIME,
+            Weapon::Cannon if hit == Hit::Boss => self.spent = u32::MAX,
             // Swings only once, but stays in sight.
             Weapon::Sword => self.spent = u32::MAX,
             Weapon::Axe => self.spent = PIERCE_TIME,
@@ -159,8 +234,17 @@ impl Shot {
         }
         let forward = self.aim == Aim::Forward;
         let index = match (self.weapon, self.state) {
-            (_, State::Broken) => return None,
+            (_, State::Broken | State::Growing) => return None,
             (_, State::Flame) => 40,
+            (Weapon::Cannon, _) => match self.frame() {
+                4 | 6..=9 => 90,
+                5 => 91,
+                10 => 92,
+                11 | 12 => 93,
+                19..=23 => 94,
+                24..=26 => 95,
+                _ => 76,
+            },
             (Weapon::Lance, _) => 66 + u32::from(forward),
             (Weapon::Dagger, _) => 43 - u32::from(forward),
             (Weapon::Fire, _) => 41,
@@ -195,9 +279,13 @@ impl Shot {
         spawned: &mut Vec<Shot>,
     ) {
         self.time += 1;
-        self.spent = self
-            .spent
-            .saturating_sub(u32::from(self.weapon != Weapon::Sword));
+        if self.spent < u32::MAX {
+            self.spent = self.spent.saturating_sub(1);
+        }
+        if self.weapon == Weapon::Cannon {
+            self.roll(arthur);
+            return;
+        }
         if self.weapon == Weapon::Sword {
             self.swing(arthur);
             return;
@@ -205,6 +293,7 @@ impl Shot {
         let (x, y) = self.body.px();
         let side = if self.left { -1 } else { 1 };
         match self.state {
+            State::Growing => {}
             State::Flying => {
                 if self.weapon == Weapon::Fire {
                     self.body.vy += BOTTLE_GRAVITY;
@@ -254,6 +343,41 @@ impl Shot {
         self.remove |= !(-24..408).contains(&sx) || !(0..290).contains(&sy);
     }
 
+    /// Pictures of the ball in the hands of Arthur: frames and places.
+    fn growth(&self) -> ([u32; 4], [(i32, i32); 4], u32) {
+        match (self.aim, self.low) {
+            (Aim::Forward, false) => (GROWS, BALLS[0], GROWTH),
+            (Aim::Forward, true) => (GROWS_LOW, BALLS[1], GROWTH_LOW),
+            (Aim::Up, _) => (GROWS, BALLS[2], GROWTH),
+            (Aim::Down, _) => (GROWS, BALLS[3], GROWTH),
+        }
+    }
+
+    /// The ball goes with Arthur while it grows, and then a short way.
+    fn roll(&mut self, arthur: (i32, i32)) {
+        let side = if self.left { -1 } else { 1 };
+        if self.state == State::Growing {
+            let (frames, places, whole) = self.growth();
+            let (dx, dy) = places[picture(&frames, self.time - 1)];
+            self.body = Body::at(arthur.0 + side * dx, arthur.1 + dy);
+            if self.time <= whole {
+                return;
+            }
+            self.state = State::Flying;
+            self.time = 0;
+        }
+        let vertical = self.aim != Aim::Forward;
+        let speeds = BALL_SPEEDS[usize::from(self.gold)][usize::from(vertical)];
+        let speed = speeds[self.stretch()];
+        (self.body.vx, self.body.vy) = match self.aim {
+            Aim::Forward => (side * speed, 0),
+            Aim::Up => (0, speed),
+            Aim::Down => (0, -speed),
+        };
+        self.body.advance();
+        self.remove |= self.time >= BALL_LIVES;
+    }
+
     /// The sword does not fly: it moves around Arthur.
     fn swing(&mut self, arthur: (i32, i32)) {
         let ((dx, dy), length) = match (self.aim, self.low, self.time) {
@@ -276,6 +400,19 @@ impl Shot {
         let forward = self.aim == Aim::Forward;
         let turn = |ticks: u32, frames: u32| ((self.time / ticks) % frames) as u16;
         match (self.weapon, self.state) {
+            (Weapon::Cannon, State::Growing) => {
+                let picture = picture(&self.growth().0, self.time.saturating_sub(1)) as u16;
+                if self.aim == Aim::Up && picture < 3 {
+                    16 + picture
+                } else {
+                    picture
+                }
+            }
+            (Weapon::Cannon, _) => match picture(&SHRINKS, self.time) as u16 {
+                last @ 10.. => 4 + last,
+                other if forward => 4 + other,
+                other => 19 + other,
+            },
             (Weapon::Lance | Weapon::Dagger, _) => u16::from(!forward),
             (Weapon::Fire, State::Broken) => 8 + (self.time / 4).min(2) as u16,
             (Weapon::Fire, State::Flame) => {
@@ -305,6 +442,7 @@ impl Shot {
             Weapon::Sword => table::SWORD,
             Weapon::Axe => table::AXE,
             Weapon::Disc => table::DISC,
+            Weapon::Cannon => table::CANNON,
         };
         let frame = self.frame();
         let burnt = self.state == State::Broken && frame == 10;
@@ -315,5 +453,68 @@ impl Shot {
             flip: !self.left,
             image: Image::Table(table, frame),
         })
+    }
+}
+
+/// Picture shown after some frames, from how long each one lasts. The last one stays.
+fn picture(frames: &[u32], mut time: u32) -> usize {
+    for (i, lasts) in frames.iter().enumerate() {
+        if time < *lasts {
+            return i;
+        }
+        time -= lasts;
+    }
+    frames.len() - 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Places of a ball thrown from the origin, frame by frame.
+    fn ball(aim: Aim, low: bool, gold: bool) -> Vec<(u16, i32, i32, u8)> {
+        let throw = Throw {
+            x: 500,
+            y: 500,
+            left: true,
+            aim,
+            low,
+        };
+        let mut shot = Shot::new(Weapon::Cannon, throw, gold);
+        let mut out = Vec::new();
+        while !shot.remove {
+            shot.time += 1;
+            shot.roll((500, 500));
+            let (x, y) = shot.body.px();
+            if !shot.remove {
+                out.push((shot.frame(), x - 500, y - 500, shot.power()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_cannon_throws_a_ball_a_short_way() {
+        // As measured in the original, looking to the left.
+        let b = ball(Aim::Forward, false, false);
+        assert_eq!(b.len(), 41);
+        assert_eq!(
+            [b[0], b[3], b[10]],
+            [(0, 8, -8, 3), (1, 24, 0, 3), (3, -8, 8, 3)]
+        );
+        assert_eq!(
+            [b[11], b[17], b[18]],
+            [(4, -13, 8, 3), (5, -43, 8, 3), (6, -47, 8, 2)]
+        );
+        assert_eq!([b[27], b[40]], [(9, -83, 8, 1), (15, -128, 8, 1)]);
+        let gold = ball(Aim::Forward, false, true);
+        assert_eq!(gold[40], (15, -172, 8, 1));
+        let up = ball(Aim::Up, false, false);
+        assert_eq!(
+            [up[0], up[11], up[40]],
+            [(16, -11, -3, 3), (19, 0, 6, 3), (15, 0, 107, 1)]
+        );
+        let low = ball(Aim::Forward, true, false);
+        assert_eq!([low[12], low[13]], [(3, -3, -8, 3), (4, -8, -8, 3)]);
     }
 }

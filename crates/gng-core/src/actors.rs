@@ -389,6 +389,7 @@ pub struct World<'a> {
     pub drops: [Weapon; 16],
     /// Chests seen since the beginning of the stage.
     pub chests: &'a mut u32,
+    pub rules: ChestRules,
 }
 
 impl World<'_> {
@@ -397,16 +398,28 @@ impl World<'_> {
     }
 }
 
+/// What changes the content of the chests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChestRules {
+    /// Arthur has passed the first checkpoint.
+    pub halfway: bool,
+    /// The gold armor finds the cannon.
+    pub cannon: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Content {
     Magician,
     Armor(Armor),
     Weapon,
+    Cannon,
 }
 
 /// Content of the `n`th chest of the stage for what Arthur wears.
-fn chest_content(n: u32, armor: Armor) -> Content {
+fn chest_content(n: u32, armor: Armor, rules: ChestRules) -> Content {
     match (n % 8, armor) {
+        (1..=3 | 5..=7, Armor::Gold) if rules.cannon => Content::Cannon,
+        (6, _) if rules.halfway => Content::Weapon,
         (0 | 4 | 6, _) | (1 | 5, Armor::None) => Content::Magician,
         (2, _) | (_, Armor::Gold) => Content::Weapon,
         (_, Armor::Steel) => Content::Armor(Armor::Gold),
@@ -784,10 +797,14 @@ impl Actor {
             Kind::Pigman => w.spawned.push(effect(table::PIGMAN, 12, 22, 4)),
             Kind::Chest => {
                 w.spawned.push(effect(table::CHEST, 7, 11, 4));
-                let content = chest_content(self.age, w.armor);
+                let content = chest_content(self.age, w.armor, w.rules);
                 let found = match content {
                     Content::Magician => Actor::new(Kind::Magician, x, y + 2),
                     Content::Armor(a) => Actor::new(Kind::Item(Item::Armor(a)), x, y + 12),
+                    Content::Cannon => {
+                        w.events.push(Event::Pickup);
+                        Actor::new(Kind::Item(Item::Weapon(Weapon::Cannon)), x, y + 16)
+                    }
                     Content::Weapon => {
                         w.events.push(Event::Pickup);
                         Actor::new(Kind::Item(w.draw_weapon()), x, y + 16)
@@ -1525,9 +1542,31 @@ impl Actor {
 mod tests {
     use super::*;
 
+    const FIRST_ROUND: ChestRules = ChestRules {
+        halfway: false,
+        cannon: false,
+    };
+
+    #[test]
+    fn the_second_round_has_the_cannon_for_the_gold_armor() {
+        let rules = ChestRules {
+            halfway: true,
+            cannon: true,
+        };
+        let row = |armor, rules| [0, 1, 2, 3, 4, 5, 6, 7].map(|n| chest_content(n, armor, rules));
+        use Content::{Cannon, Magician};
+        assert_eq!(
+            row(Armor::Gold, rules),
+            [Magician, Cannon, Cannon, Cannon, Magician, Cannon, Cannon, Cannon]
+        );
+        assert!(!row(Armor::Steel, rules).contains(&Cannon));
+        assert_eq!(row(Armor::Steel, rules)[6], Content::Weapon);
+        assert_eq!(row(Armor::Steel, FIRST_ROUND)[6], Magician);
+    }
+
     #[test]
     fn chests_hold_what_arthur_needs() {
-        let row = |armor| [0, 1, 2, 3].map(|n| chest_content(n, armor));
+        let row = |armor| [0, 1, 2, 3].map(|n| chest_content(n, armor, FIRST_ROUND));
         use Content::{Magician, Weapon};
         assert_eq!(
             row(Armor::None),

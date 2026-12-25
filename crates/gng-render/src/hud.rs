@@ -188,6 +188,8 @@ impl Frame {
                 Weapon::Sword => (0x25A4, 3),
                 Weapon::Axe => (0x25AA, 2),
                 Weapon::Disc => (0x25EA, FACE),
+                // It has no magic.
+                Weapon::Cannon => return,
             };
             let turn = (time % 3) as u16;
             let (left, right, base) = [
@@ -218,11 +220,12 @@ impl Frame {
         // 2x2 cells for every weapon, spread over the font, and their palettes.
         let icon = weapon.map(|w| match w {
             Weapon::Lance => (0x25E5, BOX),
-            Weapon::Dagger => (0x25E3, BOX),
+            Weapon::Dagger => (0x25E3, 0),
             Weapon::Fire => (0x2605, FACE),
-            Weapon::Sword => (0x2603, BOX),
-            Weapon::Axe => (0x2607, BOX),
+            Weapon::Sword => (0x2603, 3),
+            Weapon::Axe => (0x2607, 3),
             Weapon::Disc => (0x2622, 0),
+            Weapon::Cannon => (0x25E7, 3),
         });
         for (r, codes) in rows.iter().enumerate() {
             for (c, &code) in codes.iter().enumerate() {

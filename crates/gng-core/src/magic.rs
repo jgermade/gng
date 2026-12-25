@@ -114,6 +114,7 @@ pub(crate) fn pose(weapon: Weapon) -> &'static [(u32, u32)] {
         Weapon::Sword => &[(0, 43)],
         Weapon::Axe => &[(0, 67)],
         Weapon::Disc => &[(0, 35)],
+        Weapon::Cannon => &[],
     }
 }
 

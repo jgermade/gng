@@ -26,7 +26,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 7d | Pause menu, with settings and keys | Done, waiting for the owner's review |
 | 7e | Stage 5, with its boss | Done, waiting for the owner's review |
 | 7f | Last boss (level 9 of the ROM) | Done, waiting for the owner's review |
-| 8 | Story, ranking, demonstration, continue, second loop and parade of enemies (title, opening scene, map and ending are done) | Pending |
+| 8 | Story, ranking, demonstration, continue and parade of enemies (title, opening scene, map, second loop and ending are done) | Pending |
 
 ### Gaps of stage 1 (milestone 5)
 
@@ -65,4 +65,4 @@ gantt
   the remaining work.
 - **Rights.** The game and its assets belong to their owner. The repository must stay free of
   them, and publishing the port, even without assets, deserves thought first.
-- **The second loop** has not been studied yet. Until it exists, the last boss comes right after stage 5.
+- **The second loop** is done. Its weapon was only measured against a few enemies.

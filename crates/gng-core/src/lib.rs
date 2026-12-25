@@ -6,6 +6,7 @@
 //! grows upwards, as in the original maps.
 
 mod actors;
+pub mod advice;
 mod boss;
 mod camera;
 mod ending;

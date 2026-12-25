@@ -120,6 +120,8 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
             Weapon::Sword => 0x42,
             Weapon::Fire | Weapon::Axe => 0x43,
             Weapon::Disc => 0x41,
+            // It has no magic.
+            Weapon::Cannon => SILENCE,
         },
         Event::MirrorLands => 0x41,
         Event::Clang => 0x36,
@@ -162,6 +164,7 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::RayFlies => 0x2D,
         Event::FloorBreaks => 0x56,
         Event::LuciferDies => 0x2F,
+        Event::Advice => 0x17,
         Event::Ending => 0x19,
         Event::ChestRise => 0x50,
         Event::BossWake => songs + 1,
@@ -187,8 +190,10 @@ pub extern "C" fn step(buttons: u32) -> usize {
             s.sounds.push(SILENCE);
         }
         let (level, weapon) = (game.level_index(), game.hud().weapon);
-        s.sounds
-            .extend(game.events().iter().map(|e| sound(*e, level, weapon)));
+        // The cannon is silent.
+        let silent = |e: &&Event| **e == Event::Throw && weapon == Some(Weapon::Cannon);
+        let events = game.events().iter().filter(|e| !silent(e));
+        s.sounds.extend(events.map(|e| sound(*e, level, weapon)));
         s.sounds.len()
     })
 }

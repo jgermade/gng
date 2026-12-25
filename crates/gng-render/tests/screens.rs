@@ -82,7 +82,11 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
             break;
         }
         game.protect(9);
-        let shoot = if t % 12 == 0 { Input::FIRE } else { 0 };
+        let shoot = match t % 60 {
+            0..3 => Input::JUMP,
+            8 | 20 => Input::FIRE,
+            _ => 0,
+        };
         let far = game.player().body.px().0 < 370;
         game.step(Input(if far { Input::RIGHT } else { Input::UP | shoot }));
     }

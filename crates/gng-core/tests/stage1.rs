@@ -262,6 +262,10 @@ fn every_weapon_has_magic_with_the_gold_armor() {
         }
     };
     for weapon in Weapon::ALL {
+        if weapon == Weapon::Cannon {
+            // It has no magic, but it goes further.
+            continue;
+        }
         for (armor, held, expected) in [
             (Armor::Steel, 110, false),
             (Armor::Gold, 60, false),

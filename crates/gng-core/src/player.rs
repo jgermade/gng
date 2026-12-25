@@ -69,17 +69,20 @@ pub enum Weapon {
     Sword,
     Axe,
     Disc,
+    /// The only one that the last boss fears. It has no magic.
+    Cannon,
 }
 
 impl Weapon {
     /// In the order of the original.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Lance,
         Self::Dagger,
         Self::Fire,
         Self::Sword,
         Self::Axe,
         Self::Disc,
+        Self::Cannon,
     ];
 }
 
@@ -450,7 +453,11 @@ impl Player {
 
     /// Fills the bar while the button is held. Returns true when a spell starts.
     pub(crate) fn conjure(&mut self, rom: &Rom, pressed: bool, held: bool) -> bool {
-        if self.armor != Armor::Gold || self.duck > 0 || !self.alive() {
+        if self.armor != Armor::Gold
+            || self.weapon == Weapon::Cannon
+            || self.duck > 0
+            || !self.alive()
+        {
             self.charge = Charge::EMPTY;
             return false;
         }

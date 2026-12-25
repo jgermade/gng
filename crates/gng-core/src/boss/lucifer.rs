@@ -7,7 +7,7 @@ use crate::{
     game::Event,
     physics::{bounds, overlap},
     px,
-    stage6::{Floor, TOP as FLOOR_TOP},
+    stage6::{Floor, PIECES as FLOOR_PIECES, TOP as FLOOR_TOP},
     Image, Sprite,
 };
 use gng_rom::sprite::Bounds;
@@ -39,36 +39,86 @@ const HANDS: [(i32, i32); 8] = [
 /// An arm that rests: its picture, and place and picture of its hand.
 const RESTS: (u16, (i32, i32), u16) = (13, (308, 148), 23);
 
-/// An arm goes to another place, points and shoots. Frames of each part: the way for one step
-/// and for each one of three, and the whole stay there.
+/// Everything that an arm does takes this time: it goes to another place, opens its hand, points
+/// and gathers a ray. Then it begins again, even if the ray has not left yet.
+const TURN: u32 = 101;
+const OPENS: u32 = 40;
+/// Frames that the hand of each arm is open before pointing, and that it points.
+const WAITS: [u32; 2] = [10, 20];
+const POINTS: u32 = 40;
+const STRONG_POINTS: u32 = 47;
+/// Frames of a ball before the ray leaves.
+const GATHERS: u32 = 51;
+/// Frames of each step to another place, for a slow and a quick move.
 const STEP: u32 = 14;
 const QUICK_STEP: u32 = 9;
-const STAY: u32 = 87;
-/// Moments of that stay for each hand: it opens, points, stops pointing, gathers its ray and
-/// shoots.
-struct Plan {
-    opens: u32,
-    points: u32,
-    lowers: u32,
-    gathers: u32,
-    shoots: u32,
+/// Both arms rest at the beginning, and rise at these moments.
+const RISES: [u32; 2] = [2, 617];
+/// The first two rays of the left arm are always the same strong ones, which do not break the
+/// floor: their directions, and the frames that this arm waits more than usual.
+const OPENING: [usize; 2] = [0, 1];
+const OPENING_WAITS: [u32; 2] = [10, 0];
+const FIRST_TURN: u32 = 103;
+
+/// Another place for an arm: chance in 16, and steps in [`HANDS`].
+struct Move {
+    chance: u32,
+    steps: u32,
+    back: bool,
+    quick: bool,
 }
-const PLANS: [Plan; 2] = [
-    Plan {
-        opens: 13,
-        points: 23,
-        lowers: 63,
-        gathers: 24,
-        shoots: 74,
-    },
-    Plan {
-        opens: 13,
-        points: 33,
-        lowers: 73,
-        gathers: 34,
-        shoots: 84,
-    },
+const fn slow(chance: u32, back: bool) -> Move {
+    Move {
+        chance,
+        steps: 2,
+        back,
+        quick: false,
+    }
+}
+const fn quick(chance: u32, steps: u32, back: bool) -> Move {
+    Move {
+        chance,
+        steps,
+        back,
+        quick: true,
+    }
+}
+/// An arm stops in four places. From each one it goes to any of the others.
+const MOVES: [[Move; 3]; 4] = [
+    [slow(8, false), quick(5, 4, false), slow(3, true)],
+    [slow(7, true), slow(7, false), quick(2, 4, false)],
+    [quick(4, 4, true), slow(6, true), slow(6, false)],
+    [slow(7, false), quick(2, 4, true), quick(7, 2, true)],
 ];
+
+/// Chances in 16 of a ray to go one direction aside: to each side, and from the ends.
+const STRAYS: u32 = 4;
+const STRAYS_IN: u32 = 6;
+
+/// One of these many times that a hand opens its ray is strong, up to some of them in the fight.
+const STRONG_EACH: u32 = 5;
+const STRONG_RAYS: u32 = 3;
+/// Piece of the floor that a strong ray breaks, for each arm, place and direction from the left.
+/// Without any the ray is a thin one.
+const TARGETS: [[[usize; 7]; 4]; 2] = [
+    [
+        [0, 0, 4, 6, 8, 10, 13],
+        [0, 0, 4, 6, 9, 11, 0],
+        [0, 0, 5, 7, 10, 12, 0],
+        [0, 5, 6, 8, 9, 11, 14],
+    ],
+    [
+        [6, 9, 11, 13, 15, 0, 0],
+        [0, 8, 10, 13, 15, 0, 0],
+        [0, 7, 9, 12, 14, 0, 0],
+        [5, 8, 10, 11, 13, 14, 0],
+    ],
+];
+/// The second piece of a ray breaks the floor at this height, this is seen a bit
+/// later, and heard after that.
+const BREAKS_AT: i32 = 80;
+const CRACK_DELAY: u32 = 2;
+const NOISE_DELAY: u32 = 8;
 
 /// Directions of the rays, from the left to the right: speed, picture, place from the hand,
 /// picture of the hand, and box (x, y, half width and half height).
@@ -115,26 +165,38 @@ const PIECES: u32 = 3;
 const PIECE_GAP: u32 = 5;
 /// Rays disappear at this height, under the floor.
 const BOTTOM: i32 = -16;
-/// One of these many rays is strong.
-const STRONG_RAYS: u32 = 10;
 
 /// Pictures of a hand: closed, open, and how far the burning ones are from the others.
 const CLOSED: u16 = 24;
 const OPEN: u16 = 25;
 const BURNS: u16 = 40;
 
-/// Frames that he leans to throw a ray from his mouth, when it leaves, and how often a hit
-/// makes him do it.
+/// Frames that he leans to throw a ray from his mouth, and when it leaves. He does it when a hit
+/// leaves him with this health or less, once for each number.
 const LEANS: u32 = 80;
 const MOUTH_SHOOTS: u32 = 61;
 const MOUTH: (i32, i32) = (384, 192);
-const LEAN_CHANCE: u32 = 4;
+const LEANS_AT: [u8; 3] = [8, 2, 2];
 
-/// Raising a foot: pictures and frames of each part.
-const FOOT_UP: [u32; 3] = [11, 61, 11];
+/// Pictures of his head after a hit, and frames of each one and of all.
+const HURT_HEADS: [u16; 3] = [5, 6, 4];
+const HURT_HEAD: u32 = 2;
+const HURTS: u32 = 18;
 
-/// When the floor behind Arthur sinks.
-const SINKS: u32 = 221;
+/// A leg moves in this time. Between two of them there is one of two waits, the short one with
+/// a chance in 16.
+const WALK: u32 = 101;
+const REST: [u32; 2] = [161, 101];
+const SHORT_REST: u32 = 6;
+const FIRST_REST: u32 = 2;
+/// Frames when a foot leaves the floor, is up, goes down and lands.
+const FOOT: [u32; 4] = [10, 21, 82, 93];
+/// Chance in 16 to land in the other place, from the far one and from the near one.
+const CROSSES: [u32; 2] = [6, 10];
+
+/// When the floor behind Arthur sinks, and its noises before that.
+const SINKS: u32 = 220;
+const SINK_NOISES: [u32; 3] = [158, 160, 162];
 /// He looks down at Arthur between these places, moving his jaw, and aside out of them.
 const UNDER: std::ops::Range<i32> = 320..448;
 const JAW: u32 = 9;
@@ -146,23 +208,42 @@ pub const DIES: u32 = 276;
 
 #[derive(Debug, Clone)]
 struct Arm {
-    /// Place in [`HANDS`]. It is odd when the arm stops there.
-    at: usize,
-    /// Steps left to its next place, and whether they are towards the first one.
+    /// Place in [`HANDS`] where its move began, and the move. It ends in an odd one.
+    from: usize,
     steps: u32,
     back: bool,
     quick: bool,
     time: u32,
-    /// Direction of its next ray, as in [`COURSES`], and whether it is strong.
-    aim: Option<(usize, bool)>,
-    /// The arm on the right of the screen rests until Arthur comes near.
+    /// Its hand is open.
+    opens: bool,
+    /// The next ray is strong.
+    strong: bool,
+    ball: Option<Ball>,
+    /// It has not moved, or it is rising.
     rests: bool,
+    rises: bool,
+    /// Rays that it has thrown of the ones in [`OPENING`].
+    opening: usize,
+}
+
+/// A ray before it leaves the hand.
+#[derive(Debug, Clone, Copy)]
+struct Ball {
+    time: u32,
+    /// Direction as in [`COURSES`].
+    course: usize,
+    /// Piece of the floor that it will break, if it is strong.
+    target: Option<usize>,
+    strong: bool,
+    /// Where the hand was.
+    hand: (i32, i32),
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Leg {
-    /// Its foot is far from the other one.
+    /// Its foot is far from the other one, and it will be there after this move.
     out: bool,
+    lands_out: bool,
     time: Option<u32>,
 }
 
@@ -174,7 +255,7 @@ struct Ray {
     image: u16,
     harm: (i32, i32, i32, i32),
     waits: u32,
-    breaks: bool,
+    breaks: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +264,21 @@ pub struct Lucifer {
     legs: [Leg; 2],
     rays: Vec<Ray>,
     leans: Option<u32>,
+    leant: usize,
+    /// Frames since the last hit.
+    hurt: Option<u32>,
+    /// Times that a hand opened since the last strong ray, and how many of these there were.
+    count: u32,
+    strong: u32,
+    /// Pieces of the floor that no other ray will break.
+    taken: [bool; FLOOR_PIECES],
+    /// Pieces that will break: frames left and number.
+    cracks: Vec<(u32, usize)>,
+    /// Frames until each noise of the floor.
+    noises: Vec<u32>,
+    /// Frames until a leg moves, and the next one if it is known.
+    walks: u32,
+    next_leg: Option<usize>,
     health: u8,
     safe: u32,
     time: u32,
@@ -203,48 +299,114 @@ fn mirror(x: i32, right: bool) -> i32 {
 }
 
 impl Arm {
-    fn hand(&self) -> (i32, i32) {
-        if self.rests {
-            RESTS.1
-        } else {
-            HANDS[self.at]
+    /// Steps done of its move.
+    fn step(&self) -> u32 {
+        let frames = if self.quick { QUICK_STEP } else { STEP };
+        ((self.time + 1) / frames).min(self.steps)
+    }
+
+    /// Place in [`HANDS`], or nothing if it is still where it rested.
+    fn at(&self) -> Option<usize> {
+        let step = self.step() as usize;
+        if self.rests || self.rises && step == 0 {
+            return None;
         }
+        let places = HANDS.len();
+        Some(match self.back {
+            // The first step of the arm that rests goes to the first place.
+            _ if self.rises => step - 1,
+            true => (self.from + places - step) % places,
+            false => (self.from + step) % places,
+        })
+    }
+
+    fn hand(&self) -> (i32, i32) {
+        self.at().map_or(RESTS.1, |at| HANDS[at])
+    }
+
+    /// Chooses its next place.
+    fn turn(&mut self, chance: u32) {
+        let from = self.at().unwrap_or(1);
+        let mut left = chance;
+        let next = MOVES[from / 2]
+            .iter()
+            .find(|m| {
+                let here = left < m.chance;
+                left = left.saturating_sub(m.chance);
+                here
+            })
+            .unwrap_or(&MOVES[from / 2][0]);
+        self.from = from;
+        (self.steps, self.back, self.quick) = (next.steps, next.back, next.quick);
+        self.time = 0;
+        self.rises = false;
     }
 }
 
-/// Best direction from a place to Arthur, unless he is too much to one side.
+/// Direction from a place to Arthur, from the left to the right, unless he is too high.
 fn aim(from: (i32, i32), target: (i32, i32)) -> Option<usize> {
-    let (dx, down) = (target.0 - from.0, (from.1 - target.1).max(1));
-    // Limits between the directions, in 1/16 of the height.
-    let side = match dx.abs() * 16 / down {
-        0..4 => 0,
-        4..12 => 1,
-        12..24 => 2,
-        24..43 => 3,
-        _ => return None,
+    let (left, down) = (from.0 - target.0, from.1 - target.1);
+    if down <= 0 {
+        return None;
+    }
+    // A turn has 256 parts, and straight down is the middle.
+    let side = left.abs();
+    let part = if side < down {
+        32 * side / down
+    } else {
+        64 - 32 * down / side
     };
-    Some(if dx < 0 { DOWN - side } else { DOWN + side })
+    let part = 128 + if left > 0 { part } else { -part };
+    let from_right = (part + 4) / 16 - 5;
+    usize::try_from(6 - from_right).ok().filter(|a| *a < 7)
+}
+
+/// Rays do not always go where they should.
+fn stray(aim: usize, chance: u32) -> usize {
+    match (aim, chance) {
+        (0, ..STRAYS_IN) => 1,
+        (6, ..STRAYS_IN) => 5,
+        (0 | 6, _) => aim,
+        (_, ..STRAYS) => aim - 1,
+        (_, STRAYS..8) => aim + 1,
+        _ => aim,
+    }
 }
 
 impl Lucifer {
     pub fn new() -> Self {
-        let arm = |at, rests| Arm {
-            at,
+        let arm = |opening| Arm {
+            from: 0,
             steps: 0,
-            back: true,
+            back: false,
             quick: false,
             time: 0,
-            aim: None,
-            rests,
+            opens: false,
+            strong: false,
+            ball: None,
+            rests: true,
+            rises: false,
+            opening,
+        };
+        let leg = Leg {
+            out: true,
+            lands_out: true,
+            time: None,
         };
         Self {
-            arms: [arm(5, false), arm(5, true)],
-            legs: [Leg {
-                out: true,
-                time: None,
-            }; 2],
+            arms: [arm(0), arm(OPENING.len())],
+            legs: [leg; 2],
             rays: Vec::new(),
             leans: None,
+            leant: 0,
+            hurt: None,
+            count: 0,
+            strong: 0,
+            taken: [false; FLOOR_PIECES],
+            cracks: Vec::new(),
+            noises: Vec::new(),
+            walks: 0,
+            next_leg: None,
             health: HEALTH,
             safe: 0,
             time: 0,
@@ -272,7 +434,14 @@ impl Lucifer {
         &self.floor
     }
 
-    fn shoot(&mut self, at: (i32, i32), course: &Course, right: bool, image: (u16, u16)) {
+    fn shoot(
+        &mut self,
+        at: (i32, i32),
+        course: &Course,
+        right: bool,
+        image: (u16, u16),
+        breaks: Option<usize>,
+    ) {
         let side = if right { -1 } else { 1 };
         let (x, y, hw, hh) = course.harm;
         for i in 0..PIECES {
@@ -283,77 +452,121 @@ impl Lucifer {
                 image: course.ray + if first { image.1 } else { image.0 },
                 harm: (side * x, y, hw, hh),
                 waits: i * PIECE_GAP,
-                breaks: first && image.1 == TIP,
+                breaks: breaks.filter(|_| i == 1),
             });
         }
     }
 
     fn step_arm(&mut self, w: &mut World, right: bool) {
-        let arm = &mut self.arms[usize::from(right)];
+        let i = usize::from(right);
+        let arm = &mut self.arms[i];
         if arm.rests {
-            // Only when Arthur gets near him.
-            if self.time < 180 || aim(HANDS[1], (mirror(w.target.0, right), w.target.1)).is_none() {
+            if self.time < RISES[i] {
                 return;
             }
-            *arm = Arm {
-                at: 7,
-                steps: 2,
-                back: false,
-                rests: false,
-                time: 0,
-                ..arm.clone()
+            arm.rests = false;
+            arm.rises = true;
+            (arm.steps, arm.time) = (2, 0);
+        } else {
+            arm.time += 1;
+            let (turn, chance) = match arm.opening {
+                // The first move is known.
+                1 => (FIRST_TURN, 0),
+                _ => (TURN, w.rng.below(16)),
             };
-        }
-        arm.time += 1;
-        if arm.steps > 0 {
-            let needs = if arm.quick { QUICK_STEP } else { STEP };
-            // The first step begins at once.
-            if arm.time == 1 || arm.time > needs {
-                let turn = if arm.back { HANDS.len() - 1 } else { 1 };
-                arm.at = (arm.at + turn) % HANDS.len();
-                arm.steps -= 1;
-                arm.time = 1;
+            if arm.time >= turn {
+                arm.turn(chance);
             }
-            if arm.steps > 0 || arm.at.is_multiple_of(2) {
-                return;
-            }
-            arm.time = 0;
-            arm.aim = None;
         }
-        let plan = &PLANS[usize::from(right)];
-        if arm.time == plan.opens {
+        let opening = OPENING.get(arm.opening).copied();
+        arm.opens |= arm.time == OPENS;
+        if arm.time == OPENS && opening.is_none() {
+            self.count += 1;
+            arm.strong = self.count == STRONG_EACH && self.strong < STRONG_RAYS;
+            if arm.strong {
+                self.strong += 1;
+                self.count = 0;
+            }
+        }
+        let extra = OPENING_WAITS.get(arm.opening).unwrap_or(&0);
+        if arm.time == OPENS + WAITS[i] + extra {
+            arm.opens = false;
             let hand = arm.hand();
-            let target = (mirror(w.target.0, right), w.target.1);
-            // Sometimes it only points.
-            arm.aim = aim(hand, target)
-                .filter(|_| w.rng.below(8) > 0)
-                .map(|course| (course, w.rng.below(STRONG_RAYS) == 0));
+            let hand = (mirror(hand.0, right), hand.1);
+            let chance = w.rng.below(16);
+            let aimed = opening.or_else(|| Some(stray(aim(hand, w.target)?, chance)));
+            let place = arm.at().unwrap_or(1) / 2;
+            let target = aimed
+                .filter(|_| arm.strong)
+                .map(|a| TARGETS[i][place][a])
+                .filter(|t| *t > 0 && !self.taken[*t]);
+            if let Some(target) = target {
+                self.taken[target - 1..=target + 1].fill(true);
+            } else if arm.strong {
+                // The next one will be strong.
+                self.strong -= 1;
+                self.count = STRONG_EACH - 1;
+            }
+            arm.ball = aimed.map(|a| Ball {
+                time: 0,
+                course: if right { 6 - a } else { a },
+                target,
+                strong: target.is_some() || opening.is_some(),
+                hand,
+            });
+            arm.opening += usize::from(opening.is_some());
         }
-        if arm.time == plan.gathers && arm.aim.is_some() {
+        let Some(ball) = &mut arm.ball else { return };
+        ball.time += 1;
+        if ball.time == 2 {
             w.events.push(Event::RayGathers);
         }
-        if arm.time >= STAY {
-            arm.quick = w.rng.below(6) == 0;
-            arm.steps = if arm.quick { 4 } else { 2 };
-            arm.back = w.rng.below(2) == 0;
-            arm.time = 0;
-            return;
-        }
-        if arm.time == plan.shoots {
-            if let Some((course, strong)) = arm.aim.take() {
-                let hand = arm.hand();
-                let course = &COURSES[course];
-                let at = (
-                    mirror(hand.0 + course.from.0, right),
-                    hand.1 + course.from.1,
-                );
-                let image = if strong { (STRONG, TIP) } else { (THIN, THIN) };
-                self.shoot(at, course, right, image);
-            }
+        if ball.time > GATHERS {
+            let ball = *ball;
+            arm.ball = None;
+            let image = if ball.strong {
+                (STRONG, TIP)
+            } else {
+                (THIN, THIN)
+            };
+            let course = &COURSES[ball.course];
+            self.shoot(ball.place(right), course, right, image, ball.target);
         }
     }
 
-    fn step_rays(&mut self, w: &mut World) {
+    /// The legs move in pairs: any of them, and then the other one.
+    fn step_legs(&mut self, w: &mut World) {
+        for leg in &mut self.legs {
+            leg.time = leg.time.map(|t| t + 1);
+            if leg.time == Some(FOOT[3]) {
+                (leg.time, leg.out) = (None, leg.lands_out);
+            }
+        }
+        let short = w.rng.below(16) < SHORT_REST;
+        let rest = REST[usize::from(short)];
+        if self.time == 1 {
+            self.walks = FIRST_REST + rest;
+        }
+        self.walks -= 1;
+        if self.walks > 0 {
+            return;
+        }
+        let i = match self.next_leg.take() {
+            Some(i) => i,
+            None => {
+                let i = w.rng.below(2) as usize;
+                self.next_leg = Some(1 - i);
+                i
+            }
+        };
+        let leg = &mut self.legs[i];
+        let crosses = w.rng.below(16) < CROSSES[usize::from(!leg.out)];
+        leg.lands_out = leg.out != crosses;
+        leg.time = Some(0);
+        self.walks = WALK + rest;
+    }
+
+    fn step_rays(&mut self) {
         let mut hits = Vec::new();
         for ray in &mut self.rays {
             if ray.waits > 0 {
@@ -362,26 +575,31 @@ impl Lucifer {
             }
             ray.at.0 += ray.speed.0;
             ray.at.1 += ray.speed.1;
-            if ray.breaks && ray.at.1 <= px(FLOOR_TOP) {
-                ray.breaks = false;
-                hits.push(ray.at.0 >> 8);
+            if ray.at.1 <= px(BREAKS_AT) {
+                hits.extend(ray.breaks.take());
             }
         }
         self.rays.retain(|r| r.at.1 > px(BOTTOM));
         if self.dead.is_some() {
             return;
         }
-        for x in hits {
-            self.break_floor(w, x);
+        self.cracks
+            .extend(hits.into_iter().map(|i| (CRACK_DELAY, i)));
+        for (wait, _) in &mut self.cracks {
+            *wait -= 1;
+        }
+        while let Some(i) = self.cracks.iter().position(|c| c.0 == 0) {
+            let (_, piece) = self.cracks.remove(i);
+            self.noises.push(NOISE_DELAY);
+            self.break_floor(Floor::center(piece));
         }
     }
 
-    fn break_floor(&mut self, w: &mut World, x: i32) {
+    fn break_floor(&mut self, x: i32) {
         let Some(center) = self.floor.strike(x) else {
             return;
         };
-        w.events.push(Event::FloorBreaks);
-        for (wait, dx, y) in [(1, 12, 42), (16, -6, 18), (32, -15, 35)] {
+        for (wait, dx, y) in [(2, 12, 42), (18, -6, 18), (34, -15, 35)] {
             self.smoke.push((wait, (center + dx, y)));
         }
     }
@@ -390,9 +608,16 @@ impl Lucifer {
         self.time += 1;
         self.target = w.target.0;
         self.floor.step();
+        for wait in &mut self.noises {
+            *wait -= 1;
+        }
+        if self.noises.contains(&0) || SINK_NOISES.contains(&self.time) {
+            w.events.push(Event::FloorBreaks);
+        }
+        self.noises.retain(|n| *n > 0);
         if self.time == SINKS {
             for x in Floor::sinking() {
-                self.break_floor(w, x);
+                self.break_floor(x);
             }
         }
         self.safe = self.safe.saturating_sub(1);
@@ -403,7 +628,7 @@ impl Lucifer {
             }
         }
         self.smoke.retain(|s| s.0 > 0);
-        self.step_rays(w);
+        self.step_rays();
         if let Some(dead) = &mut self.dead {
             *dead += 1;
             let dead = *dead;
@@ -412,29 +637,16 @@ impl Lucifer {
         }
         self.step_arm(w, false);
         self.step_arm(w, true);
-        for leg in &mut self.legs {
-            match &mut leg.time {
-                Some(time) => {
-                    *time += 1;
-                    if *time >= FOOT_UP.iter().sum() {
-                        leg.time = None;
-                    }
-                }
-                None if w.rng.below(400) == 0 => {
-                    // It lands in any of its two places.
-                    leg.time = Some(0);
-                }
-                None => {}
-            }
-            if leg.time == Some(FOOT_UP[0]) {
-                leg.out = w.rng.below(2) == 0;
-            }
-        }
+        self.step_legs(w);
+        self.hurt = self.hurt.map(|t| t + 1).filter(|t| *t <= HURTS);
         if let Some(leans) = &mut self.leans {
             *leans += 1;
             match *leans {
                 2 => w.events.push(Event::RayGathers),
-                MOUTH_SHOOTS => self.shoot(MOUTH, &COURSES[DOWN], false, (STRONG, TIP)),
+                MOUTH_SHOOTS => {
+                    // It does not break the floor.
+                    self.shoot(MOUTH, &COURSES[DOWN], false, (STRONG, TIP), None);
+                }
                 LEANS => self.leans = None,
                 _ => {}
             }
@@ -486,8 +698,12 @@ impl Lucifer {
             self.health = self.health.saturating_sub(power);
             if self.health == 0 {
                 self.dead = Some(0);
-            } else if (self.time / 3).is_multiple_of(LEAN_CHANCE) {
+            } else if LEANS_AT.get(self.leant).is_some_and(|h| self.health <= *h) {
+                self.leant += 1;
                 self.leans = Some(0);
+                self.hurt = None;
+            } else {
+                self.hurt = Some(0);
             }
         }
         Some(true)
@@ -514,20 +730,21 @@ impl Lucifer {
     /// Picture of a leg, and place of its foot.
     fn leg(&self, right: bool) -> (u16, (i32, i32)) {
         let leg = self.legs[usize::from(right)];
-        let rest = if leg.out {
-            (8, (320, 64))
-        } else {
-            (12, (352, 64))
+        let picture = match leg.time.unwrap_or(0) {
+            t if t < FOOT[0] => 8 + 4 * u16::from(!leg.out),
+            t if t < FOOT[1] => 65 + u16::from(!leg.out),
+            t if t < FOOT[2] => 10,
+            _ if leg.out || leg.lands_out => 9,
+            _ => 11,
         };
-        let Some(time) = leg.time else { return rest };
-        let up = (10, (352, 112));
-        match (time, leg.out) {
-            (t, true) if t < FOOT_UP[0] => (65, (320, 88)),
-            (t, false) if t < FOOT_UP[0] => (66, (352, 112)),
-            (t, _) if t < FOOT_UP[0] + FOOT_UP[1] => up,
-            (_, true) => (9, (320, 88)),
-            _ => (11, (344, 96)),
-        }
+        let foot = match picture {
+            8 => (320, 64),
+            9 | 65 => (320, 88),
+            10 | 66 => (352, 112),
+            11 => (344, 96),
+            _ => (352, 64),
+        };
+        (picture, foot)
     }
 
     pub fn sprites(&self, out: &mut Vec<Sprite>) {
@@ -552,30 +769,34 @@ impl Lucifer {
         for right in [false, true] {
             let at = |(x, y)| (mirror(x, right), y);
             let arm = &self.arms[usize::from(right)];
-            if arm.rests {
-                draw(at(SHOULDER), right, RESTS.0);
-                draw(at(RESTS.1), right, RESTS.2);
-                continue;
-            }
-            draw(at(SHOULDER), right, FIRST_ARM + arm.at as u16);
-            let plan = &PLANS[usize::from(right)];
-            let time = if arm.steps > 0 { 0 } else { arm.time };
-            let hand = match arm.aim {
-                Some((course, strong)) if (plan.points..plan.lowers).contains(&time) => {
+            let shoulder = arm.at().map_or(RESTS.0, |at| FIRST_ARM + at as u16);
+            draw(at(SHOULDER), right, shoulder);
+            let hand = match arm.ball {
+                _ if arm.rests => RESTS.2,
+                Some(Ball {
+                    time,
+                    strong,
+                    course,
+                    ..
+                }) if time <= if strong { STRONG_POINTS } else { POINTS } => {
                     let burns = strong && time / 4 % 2 == 1;
                     COURSES[course].hand + if burns { BURNS } else { 0 }
                 }
-                _ if (plan.opens..plan.points).contains(&time) => OPEN,
+                None if arm.opens => OPEN,
                 _ => CLOSED,
             };
             draw(at(arm.hand()), right, hand);
         }
-        // His head blinks when it is hit, and burns when he dies.
+        // His head burns when he dies.
+        let under = UNDER.contains(&self.target);
         let head = match (self.dead, self.leans) {
             (Some(dead), _) => (dead < HEAD_GOES && dead % 4 < 2).then_some(4),
             (None, Some(_)) => Some(2),
-            _ if self.safe == SAFE - 1 => None,
-            _ if UNDER.contains(&self.target) => Some(1 + (self.time / JAW % 2) as u16),
+            _ if self.hurt.is_some_and(|t| t == 1 || t > 0 && under) => {
+                let time = self.hurt.map_or(0, |t| (t - 1) / HURT_HEAD);
+                Some(HURT_HEADS[time as usize % HURT_HEADS.len()])
+            }
+            _ if under => Some(1 + (self.time / JAW % 2) as u16),
             _ => Some(3),
         };
         if let Some(head) = head {
@@ -594,13 +815,11 @@ impl Lucifer {
             draw(MOUTH, false, frame);
         }
         for right in [false, true] {
-            let arm = &self.arms[usize::from(right)];
-            let plan = &PLANS[usize::from(right)];
-            let Some((course, strong)) = arm.aim.filter(|_| arm.steps == 0) else {
+            let Some(ball) = self.arms[usize::from(right)].ball else {
                 continue;
             };
-            let bright = if strong { 47 } else { 46 };
-            let frame = match arm.time.checked_sub(plan.gathers) {
+            let bright = if ball.strong { 47 } else { 46 };
+            let frame = match ball.time.checked_sub(2) {
                 None => continue,
                 Some(0..5) => 40,
                 Some(5..11) => 41,
@@ -610,9 +829,7 @@ impl Lucifer {
                 Some(t @ 29..38) if (t - 29) % 4 >= 2 => 45,
                 _ => bright,
             };
-            let (hand, from) = (arm.hand(), COURSES[course].from);
-            let at = (mirror(hand.0 + from.0, right), hand.1 + from.1);
-            draw(at, right, frame);
+            draw(ball.place(right), right, frame);
         }
         self.draw_rays(out);
     }
@@ -624,6 +841,14 @@ impl Lucifer {
             flip: r.speed.0 > 0,
             image: Image::Table(TABLE, r.image),
         }));
+    }
+}
+
+impl Ball {
+    /// Where the ray leaves.
+    fn place(&self, right: bool) -> (i32, i32) {
+        let (x, y) = COURSES[self.course].from;
+        (self.hand.0 + if right { -x } else { x }, self.hand.1 + y)
     }
 }
 
@@ -646,10 +871,52 @@ mod tests {
     #[test]
     fn hands_aim_at_arthur() {
         assert_eq!(aim((300, 200), (300, 70)), Some(DOWN));
+        // As seen in the original.
+        assert_eq!(aim((312, 208), (287, 71)), Some(DOWN));
+        assert_eq!(aim((496, 160), (287, 71)), Some(0));
         assert_eq!(aim((300, 200), (170, 70)), Some(1));
         assert_eq!(aim((300, 200), (365, 70)), Some(4));
-        // Too far to one side.
-        assert_eq!(aim((488, 200), (120, 70)), None);
+        // Too far to one side, or too high.
+        assert_eq!(aim((488, 100), (120, 70)), None);
+        assert_eq!(aim((300, 160), (300, 170)), None);
+        let strays = |a| (0..16).filter(|c| stray(a, *c) != a).count();
+        assert_eq!([0, 3, 6].map(strays), [6, 8, 6]);
+    }
+
+    #[test]
+    fn an_arm_goes_to_the_other_three_places() {
+        for (from, moves) in MOVES.iter().enumerate() {
+            assert_eq!(moves.iter().map(|m| m.chance).sum::<u32>(), 16);
+            let mut ends = Vec::new();
+            for chance in 0..16 {
+                let mut arm = Lucifer::new().arms[0].clone();
+                arm.rests = false;
+                arm.from = 2 * from + 1;
+                arm.turn(chance);
+                assert_eq!(arm.at(), Some(2 * from + 1));
+                arm.time = OPENS;
+                let end = arm.at().unwrap() / 2;
+                assert!(arm.at().unwrap() % 2 == 1 && end != from);
+                ends.push(end);
+            }
+            ends.sort_unstable();
+            ends.dedup();
+            assert_eq!(ends.len(), 3);
+        }
+    }
+
+    #[test]
+    fn he_leans_three_times_at_most() {
+        let mut lucifer = Lucifer::new();
+        let mut leans = Vec::new();
+        while lucifer.dead().is_none() {
+            lucifer.safe = 0;
+            lucifer.struck(HEAD, bounds(0, 0, 4, 4), 1);
+            if lucifer.leans.take().is_some() {
+                leans.push(lucifer.health);
+            }
+        }
+        assert_eq!(leans, [8, 2, 1]);
     }
 
     #[test]

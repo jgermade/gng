@@ -90,17 +90,26 @@ fn strong_rays_break_the_floor_until_arthur_starts_again() {
     let Some(mut g) = game() else { return };
     enter(&mut g);
     let whole = |g: &Game| g.broken_floor().unwrap().blocks().count();
-    let mut left = 0;
-    for _ in 0..8000 {
-        // Arthur stays on the rest of the floor, that is, where he already is.
+    let mut noises = 0;
+    for _ in 0..4000 {
         g.protect(9);
         g.step(Input(0));
+        assert_eq!(g.phase(), Phase::Play);
+        let breaks = |e: &&Event| **e == Event::FloorBreaks;
+        noises += g.events().iter().filter(breaks).count();
+    }
+    // Behind Arthur, and then three strong rays and no more.
+    assert_eq!(whole(&g), 9);
+    assert!((3..=6).contains(&noises), "{noises} noises");
+    // Arthur falls where the floor sank.
+    for _ in 0..400 {
+        g.protect(9);
+        g.step(Input(Input::LEFT));
         if g.phase() != Phase::Play {
             break;
         }
-        left = whole(&g);
     }
-    assert!(left < 12, "{left} pieces");
+    assert_ne!(g.phase(), Phase::Play);
     for _ in 0..2000 {
         if g.phase() == Phase::Play && g.player().alive() {
             break;

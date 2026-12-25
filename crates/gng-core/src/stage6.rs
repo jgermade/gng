@@ -33,15 +33,18 @@ pub const BOSS_POINTS: u32 = 10_000;
 const LEFT: i32 = 64;
 pub const TOP: i32 = 48;
 const PIECE: i32 = 32;
-const PIECES: usize = 20;
+pub const PIECES: usize = 20;
 /// The pieces under the lava when Arthur comes, and those that sink behind him.
 const GONE: [usize; 5] = [0, 16, 17, 18, 19];
 const SINKING: std::ops::Range<usize> = 1..4;
-/// A gap has these many pixels of floor at each side.
-const RIM: i32 = 8;
+/// A piece holds Arthur when he is up to 23 pixels from its center, and his feet are 6 pixels
+/// from his own one.
+const REACH: i32 = 23 - 6;
 /// Frames of each picture of a piece that breaks.
 const CRACKS: u32 = 8;
 const BREAKS: u32 = 3 * CRACKS;
+/// It only holds Arthur in these first frames.
+const HOLDS: u32 = 10;
 
 /// Codes of the tiles: broken floor, from the first picture; the same one when its left side is
 /// already gone; and what remains: nothing, or a rim at the end of the floor on each side.
@@ -91,12 +94,16 @@ impl Floor {
         let i = usize::try_from((x - LEFT).div_euclid(PIECE)).ok()?;
         let piece = self.broken.get_mut(i).filter(|p| p.is_none())?;
         *piece = Some(0);
-        Some(LEFT + i as i32 * PIECE + PIECE / 2)
+        Some(Self::center(i))
+    }
+
+    pub fn center(i: usize) -> i32 {
+        LEFT + i as i32 * PIECE + PIECE / 2
     }
 
     /// Centers of the pieces that sink when Arthur has come in.
     pub fn sinking() -> impl Iterator<Item = i32> {
-        SINKING.map(|i| LEFT + i as i32 * PIECE + PIECE / 2)
+        SINKING.map(Self::center)
     }
 
     fn is_gone(&self, i: usize) -> bool {
@@ -104,11 +111,12 @@ impl Floor {
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = Block> + '_ {
-        (0..PIECES).filter(|i| !self.is_gone(*i)).map(|i| {
-            let left = LEFT + i as i32 * PIECE;
+        let holds = |i: &usize| self.broken[*i].is_none_or(|age| age < HOLDS);
+        (0..PIECES).filter(holds).map(|i| {
+            let center = Self::center(i);
             Block {
-                left: left - RIM,
-                right: left + PIECE + RIM,
+                left: center - REACH,
+                right: center + REACH,
                 bottom: TOP - PIECE,
                 top: TOP,
                 ..Block::default()
@@ -153,7 +161,8 @@ mod tests {
     use super::*;
 
     fn stands(floor: &Floor, x: i32) -> bool {
-        floor.blocks().any(|b| (b.left..b.right).contains(&x))
+        let holds = |x| floor.blocks().any(|b| (b.left..b.right).contains(&x));
+        holds(x - 6) || holds(x + 6)
     }
 
     fn code(floor: &Floor, x: i32) -> u16 {
@@ -165,12 +174,16 @@ mod tests {
         let mut floor = Floor::new();
         assert_eq!(floor.strike(390), Some(400));
         assert_eq!(floor.strike(410), None, "it is already broken");
-        assert!(stands(&floor, 400), "it takes some time to fall");
+        assert!(stands(&floor, 400));
+        for _ in 0..HOLDS {
+            floor.step();
+        }
+        assert!(!stands(&floor, 400), "it falls before it is gone");
         for _ in 0..BREAKS {
             floor.step();
         }
-        assert!(stands(&floor, 391) && !stands(&floor, 392));
-        assert!(!stands(&floor, 407) && stands(&floor, 408));
+        assert!(stands(&floor, 390) && !stands(&floor, 391));
+        assert!(!stands(&floor, 408) && stands(&floor, 409));
         assert_eq!([384, 400].map(|x| code(&floor, x)), RIMS);
         assert_eq!(code(&floor, 416), 1);
         // The next one leaves no rim between both.
@@ -187,7 +200,7 @@ mod tests {
     fn there_is_lava_at_both_ends() {
         let mut floor = Floor::new();
         assert!(!stands(&floor, 80) && stands(&floor, 96));
-        assert!(stands(&floor, 583) && !stands(&floor, 584));
+        assert!(stands(&floor, 582) && !stands(&floor, 583));
         assert_eq!(floor.strike(600), None);
         assert_eq!(floor.strike(10), None);
     }

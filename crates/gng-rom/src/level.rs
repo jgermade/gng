@@ -137,7 +137,8 @@ impl Level {
             back_blocks: (BACK_BLOCKS..0x10_0000).map(|a| rom.u8(a)).collect(),
             shapes: std::array::from_fn(|s| {
                 std::array::from_fn(|b| {
-                    if s == 0 {
+                    // In the last level nothing in the map holds Arthur: its floor is made of objects.
+                    if s == 0 || index == LAST_LEVEL {
                         0
                     } else {
                         rom.u8(SHAPES + (s as u32 - 1) * 8 + b as u32)

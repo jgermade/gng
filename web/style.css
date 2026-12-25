@@ -159,7 +159,7 @@ canvas:focus-visible { outline: none; }
 /* The buttons are at the same height, with or without a game. */
 .card { grid-template-rows: auto auto 1fr; }
 .card:not(.empty) { grid-template-rows: none; }
-@media (pointer: coarse) { #menu .card button { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } .tag { top: auto; bottom: .3em; } }
+@media (pointer: coarse) { #menu .card button { min-height: 2.5rem; } #menu .card .delete { width: 2.5rem; padding: .6rem; } .tag { top: auto; bottom: .2em; left: .2em; z-index: 1; pointer-events: none; } }
 @media (max-width: 40rem) {
   #slots { grid-template-columns: repeat(2, minmax(0, 11.5em)); }
   .card.last { grid-column: 1 / -1; grid-template: auto auto auto 1fr / 1fr 1fr; column-gap: .8em; left: 0; margin-bottom: .4em; }

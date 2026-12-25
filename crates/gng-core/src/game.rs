@@ -1107,7 +1107,7 @@ impl Game {
             match a.kind {
                 Kind::Grave { .. } => self.blocks.push(Block {
                     left: x - 28,
-                    right: x + 25,
+                    right: x + 24,
                     bottom: y - 19,
                     top: y + 5,
                     platform: false,
@@ -1166,9 +1166,9 @@ impl Game {
                 !b.platform && (b.left..b.right).contains(&x) && feet.contains(&y)
             };
             if let Some(i) = self.legs.iter().position(on) {
-                // They take Arthur with them, and there is nothing under him when they are gone.
+                // They take Arthur with them (the left of a knee can move alone), and there is nothing under him when they are gone.
                 if let Some(leg) = legs.get(i) {
-                    self.player.body.x += crate::px(leg.left - self.legs[i].left);
+                    self.player.body.x += crate::px(leg.right - self.legs[i].right);
                     self.player.body.y += crate::px(leg.top - self.legs[i].top);
                 }
             } else if let Some(foot) = legs.iter().find(|b| under(b)) {
@@ -1192,6 +1192,26 @@ impl Game {
                 && b.top > cy - 64
                 && b.bottom < cy + 360
         }));
+    }
+
+    /// Who goes past the end of the top of a grave is pushed out at once, and falls then.
+    fn leave_grave(&mut self) {
+        /// Where he still stands, from the center, and where he is pushed.
+        const STANDS: std::ops::Range<i32> = -29..27;
+        const OUT: std::ops::RangeInclusive<i32> = -33..=29;
+        /// His height over the one of the grave.
+        const HEIGHT: i32 = 29;
+        let (x, y) = self.player.body.px();
+        for (grave, _) in &self.actors {
+            let (center, height) = grave.body.px();
+            let from = x - center;
+            let is_there = matches!(grave.kind, Kind::Grave { .. }) && y == height + HEIGHT;
+            if is_there && OUT.contains(&from) && !STANDS.contains(&from) {
+                let out = if from < 0 { *OUT.start() } else { *OUT.end() };
+                self.player.body.x += crate::px(out - from);
+                break;
+            }
+        }
     }
 
     fn step_player(&mut self, mut input: Input, mut pressed: Input) {
@@ -1258,6 +1278,9 @@ impl Game {
                 }
                 _ => {}
             }
+        }
+        if was_grounded && self.player.grounded() {
+            self.leave_grave();
         }
         if self.floor.is_some() {
             self.squeeze_player();
@@ -1707,7 +1730,7 @@ impl Game {
                 .filter(|h| {
                     (cx..cx + SCREEN_W).contains(&h.0)
                         && (cy..cy + 224).contains(&h.1)
-                        && ((h.0 - x).abs() > 32 || (h.1 - y).abs() > 48)
+                        && ((h.0 - x).abs() > 48 || (h.1 - y).abs() > 48)
                 })
                 .collect();
             if holes.is_empty() {

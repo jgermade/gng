@@ -563,3 +563,42 @@ fn the_rain_ends_only_where_arthur_passes_it() {
     assert!(!stay(4100, 1));
     assert!(!stay(3600, 600));
 }
+
+#[test]
+fn arthur_is_pushed_when_he_goes_off_a_grave() {
+    let Some(mut g) = game() else { return };
+    // Measured: he stands on the one at x 360 from 331 to 386. A step further takes him to 327 or
+    // 389, where he also stops when he walks against it, and then he falls.
+    for (from, button, last, out) in [
+        (366, Input::RIGHT, 383..387, 389),
+        (354, Input::LEFT, 331..335, 327),
+    ] {
+        g.teleport(from, 100);
+        while g.player().body.px().1 != 90 {
+            g.step(Input(0));
+        }
+        let mut before = g.player().body.px();
+        while before.0 != out {
+            assert_eq!(before.1, 90, "{before:?}");
+            g.step(Input(button));
+            let at = g.player().body.px();
+            assert!(
+                at.0 == out || at.0.abs_diff(before.0) <= 2,
+                "{before:?} {at:?}"
+            );
+            assert!(at.0 != out || last.contains(&before.0), "{before:?} {at:?}");
+            before = at;
+        }
+        g.step(Input(button));
+        g.step(Input(button));
+        assert!(g.player().body.px().1 < 90);
+    }
+    for (from, button, out) in [(300, Input::RIGHT, 327), (420, Input::LEFT, 389)] {
+        g.teleport(from, 80);
+        for _ in 0..120 {
+            g.protect(9);
+            g.step(Input(button));
+        }
+        assert!(g.player().body.px().0.abs_diff(out) <= 1);
+    }
+}

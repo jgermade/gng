@@ -100,8 +100,8 @@ pub fn placements(rom: &Rom, level: &Level) -> Vec<Placement> {
 /// Tentacles come out of the ground around Arthur in the hills.
 pub const TENTACLES: std::ops::Range<i32> = 3640..4420;
 /// The wind that carries the leaves also pushes Arthur to the left, but only while he moves. It
-/// grows where the hills end, and stops before the rain. Then it does not come back unless Arthur
-/// does the same way again.
+/// grows where the hills end, and stops before the rain. Then it does not come back, even if
+/// Arthur does the same way again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gale {
     Calm,
@@ -127,7 +127,6 @@ impl Gale {
             Self::Blows(time) => Self::Blows(time + 1),
             Self::Ends(time) if time as usize >= 3 * Self::FADES => Self::Over,
             Self::Ends(time) => Self::Ends(time + 1),
-            Self::Over if x < Self::BEGINS => Self::Calm,
             Self::Over => self,
         }
     }
@@ -162,6 +161,6 @@ mod tests {
             }
         }
         assert_eq!(forces, [0, 96, 128, 144, 176, 144, 128, 0]);
-        assert_eq!(gale.step(2895).step(2896), Gale::Blows(0));
+        assert_eq!(gale.step(2700).step(2896), Gale::Over);
     }
 }

@@ -217,9 +217,9 @@ impl Shot {
     /// Called when it hits something.
     pub fn hit(&mut self, hit: Hit) {
         match self.weapon {
-            // Goes on after a kill. On a boss it is still seen, but does nothing else.
+            // Goes on after a kill. It goes through who stands it too, but does nothing else.
             Weapon::Cannon if hit == Hit::Killed => self.spent = PIERCE_TIME,
-            Weapon::Cannon if hit == Hit::Boss => self.spent = u32::MAX,
+            Weapon::Cannon => self.spent = u32::MAX,
             // Swings only once, but stays in sight.
             Weapon::Sword => self.spent = u32::MAX,
             Weapon::Axe => self.spent = PIERCE_TIME,
@@ -491,6 +491,22 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_ball_goes_through_who_is_not_killed() {
+        let throw = Throw {
+            x: 500,
+            y: 500,
+            left: false,
+            aim: Aim::Forward,
+            low: false,
+        };
+        for (hit, spent) in [(Hit::Survived, u32::MAX), (Hit::Killed, PIERCE_TIME)] {
+            let mut shot = Shot::new(Weapon::Cannon, throw, false);
+            shot.hit(hit);
+            assert!(!shot.remove && shot.spent == spent);
+        }
     }
 
     #[test]

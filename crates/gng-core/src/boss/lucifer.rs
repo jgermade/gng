@@ -773,12 +773,18 @@ impl Lucifer {
         /// knee over the foot.
         const FOOT: (i32, i32) = (-27, 12);
         const KNEE: (i32, i32) = (-19, 20);
+        /// In this picture the left knee is shorter. The right one is not.
+        const SHORT: (u16, i32) = (9, -11);
         const TALL: i32 = 64;
         const THICK: i32 = 16;
         let there = [false, true].into_iter().filter(|_| !self.defeated());
         there.flat_map(|right| {
-            let (x, y) = self.leg(right).1;
-            [(FOOT, 0), (KNEE, TALL)].map(|((from, to), over)| {
+            let (picture, (x, y)) = self.leg(right);
+            let mut knee = KNEE;
+            if (picture, right) == (SHORT.0, false) {
+                knee.0 = SHORT.1;
+            }
+            [(FOOT, 0), (knee, TALL)].map(|((from, to), over)| {
                 let ends = [mirror(x + from, right), mirror(x + to, right)];
                 let top = y + over;
                 Block {

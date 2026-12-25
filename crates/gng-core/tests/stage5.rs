@@ -331,6 +331,42 @@ fn a_fog_goes_around_arthur_and_then_throws_rays() {
 }
 
 #[test]
+fn the_clouds_of_a_fog_follow_it_and_turn_around_it() {
+    let Some(mut game) = game() else { return };
+    let g = &mut game;
+    g.teleport(2400, 1290);
+    // In each frame, how far the large clouds are from the eye.
+    let (mut together, mut late, mut rings) = (0, 0, 0);
+    for _ in 0..1100 {
+        g.protect(9);
+        g.step(Input(0));
+        let sprites = g.sprites();
+        let of = |frames: std::ops::Range<u16>| {
+            let is = move |s: &&gng_core::Sprite| matches!(s.image, Image::Table(0x3_3A5A, f) if frames.contains(&f));
+            sprites
+                .iter()
+                .filter(is)
+                .map(|s| (s.x, s.y))
+                .collect::<Vec<_>>()
+        };
+        let Some(&eye) = of(0..1).first() else {
+            continue;
+        };
+        let far = |at: &(i32, i32)| ((at.0 - eye.0).pow(2) + (at.1 - eye.1).pow(2)).isqrt();
+        let clouds: Vec<_> = of(3..12).iter().map(far).filter(|d| *d < 60).collect();
+        let ring = clouds.iter().filter(|d| (22..=25).contains(*d)).count();
+        let small = clouds.iter().filter(|d| (14..=16).contains(*d)).count();
+        rings += u32::from(ring >= 8 && small >= 4);
+        late += u32::from(clouds.iter().any(|d| *d > 38));
+        together += u32::from(clouds.iter().all(|d| *d <= 32));
+    }
+    assert!(
+        rings > 150 && late > 20 && together > 400,
+        "{rings} {late} {together}"
+    );
+}
+
+#[test]
 fn imps_come_only_to_the_rooms_before_the_boss() {
     let Some(mut game) = game() else { return };
     let g = &mut game;
@@ -417,4 +453,29 @@ fn the_fly_stays_in_the_screen_and_comes_back_at_the_other_side_of_arthur() {
         (last, gone) = (Some(at), 0);
     }
     assert!(flights >= 8, "{flights}");
+}
+
+#[test]
+fn dragons_do_not_come_from_a_hole_next_to_arthur() {
+    let Some(mut game) = game() else { return };
+    // From here he sees three holes. The nearest one is 44 pixels away, and was never used in 38
+    // dragons of the original. The other two were, by chance.
+    let (near, others) = ((464, 80), [(368, 80), (368, 144)]);
+    let mut used = Vec::new();
+    game.teleport(420, 88);
+    for _ in 0..8000 {
+        game.carry_to(420, 88);
+        game.protect(9);
+        game.step(Input(0));
+        let dragon = |s: &gng_core::Sprite| matches!(s.image, Image::Table(0x3_044A, _));
+        let pieces: Vec<_> = game.sprites().into_iter().filter(dragon).collect();
+        // All its pieces are together only when it is born.
+        let born = |(x, y): (i32, i32)| {
+            let at = |s: &&gng_core::Sprite| (s.x - x).abs() < 6 && (s.y - y).abs() < 6;
+            pieces.iter().filter(at).count() >= 8
+        };
+        assert!(!born(near));
+        used.extend(others.into_iter().filter(|hole| born(*hole)));
+    }
+    assert!(others.iter().all(|hole| used.contains(hole)), "{used:?}");
 }

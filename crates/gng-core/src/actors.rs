@@ -376,6 +376,8 @@ pub struct Actor {
     rays: u32,
     /// Last places or directions, latest first, of what follows its own head.
     trail: Vec<(i32, i32)>,
+    /// The clouds of a fog, in 256ths of a pixel.
+    clouds: Vec<(i32, i32)>,
     /// Frames left before magic can hit it again.
     pub guard: u32,
     pub remove: bool,
@@ -549,6 +551,7 @@ impl Actor {
             part: 0,
             rays: 0,
             trail: Vec::new(),
+            clouds: Vec::new(),
             guard: 0,
             remove: false,
         }

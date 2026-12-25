@@ -85,27 +85,31 @@ const TITAN_TICKS: u32 = 7;
 const TITAN_STOPS: [u32; 2] = [28, 84];
 const FLARE_SPEED: i32 = 672;
 
-/// Smoke around the eye of a fog: place, and size from the largest to the smallest.
-const FOG: [(i32, i32, u16); 16] = [
-    (-10, 9, 0),
-    (9, 0, 0),
-    (23, 11, 1),
-    (24, -9, 1),
-    (-16, 14, 1),
-    (12, -14, 1),
-    (9, -13, 0),
-    (-3, -20, 1),
-    (-20, -8, 1),
-    (-5, -26, 0),
-    (24, -20, 2),
-    (12, 17, 1),
-    (-3, 13, 2),
-    (-22, 3, 1),
-    (2, 21, 2),
-    (32, 2, 2),
+/// Clouds around the eye of a fog: place, size from the largest to the smallest, and frames until
+/// it follows the eye when that crosses. The ones without a time never go away from it.
+const FOG: [(i32, i32, u16, Option<u32>); 12] = [
+    (-11, 8, 1, Some(7)),
+    (8, 1, 0, None),
+    (26, 10, 1, Some(10)),
+    (29, 2, 2, Some(10)),
+    (22, -5, 2, None),
+    (-16, -8, 2, None),
+    (9, -9, 1, Some(12)),
+    (-3, -16, 2, None),
+    (0, 13, 2, Some(15)),
+    (21, -15, 2, None),
+    (12, 15, 2, Some(9)),
+    (-25, 5, 2, Some(8)),
 ];
+/// Their speeds to the eye while it crosses, and back to their places.
+const CLOUD_SPEEDS: (i32, i32) = (512, 768);
+/// While there are rays they turn around the eye, in two rings: how many, how far, and how much
+/// each frame, in 64ths of a turn.
+const FOG_RINGS: [(i32, i32, i32); 2] = [(8, 24, 23), (4, 16, -1)];
+/// The rings begin in this frame around Arthur, and end in this one, when the fog waits.
+const RINGS_LAST: (u32, u32) = (103, 340);
 /// The clouds in front of its eye.
-const FOG_FRONT: [usize; 4] = [7, 10, 11, 12];
+const FOG_FRONT: [usize; 4] = [7, 8, 9, 10];
 /// What it does, one thing after another: around Arthur, still, across him or around a small
 /// circle, still again, and to a new end of its way around.
 const FOG_CIRCLES: u8 = 0;
@@ -411,6 +415,7 @@ impl Actor {
             _ => {}
         }
         self.body.advance();
+        self.move_clouds();
         if self.stage != FOG_COMES && self.time >= lasts {
             match self.stage {
                 FOG_WAITS if w.rng.below(2) == 0 => self.enter(FOG_SPINS),
@@ -534,12 +539,10 @@ impl Actor {
                 pieces.extend(self.rays().into_iter().map(|(dx, dy, frame)| {
                     piece(x + dx, y + dy, dx * dy < 0, table::RAY, frame, 139)
                 }));
-                for (i, &(dx, dy, size)) in FOG.iter().enumerate() {
-                    let lag = self.fog_lag((dx, dy)).min(self.trail.len() - 1);
-                    let (x, y) = self.trail[lag];
+                for (i, (&(x, y), (_, _, size, _))) in self.clouds.iter().zip(FOG).enumerate() {
                     let turn = ((self.age / 11 + i as u32) % 3) as u16;
                     let frame = 3 + 3 * size + turn;
-                    pieces.push(piece(x + dx, y + dy, false, table::FOG, frame, 132));
+                    pieces.push(piece(x >> 8, y >> 8, false, table::FOG, frame, 132));
                 }
                 pieces.extend(self.smoke());
                 pieces
@@ -561,16 +564,59 @@ impl Actor {
         pieces
     }
 
-    /// How many frames late a cloud follows the eye. Only while it crosses, the ones behind stay
-    /// more and more behind.
-    fn fog_lag(&self, (dx, dy): (i32, i32)) -> usize {
-        let ahead = if self.home.0 < 16 { 1 } else { -1 };
-        let behind = if self.right { -dx } else { -dy } * ahead > 0;
-        match self.stage {
-            FOG_CROSSES if behind => (self.time as usize).min(8 + self.time as usize / 9),
-            FOG_CROSSES => 0,
-            FOG_RESTS if behind => 20usize.saturating_sub(self.time as usize / 2),
-            _ => 2,
+    /// Moves the clouds of a fog, each one in its way.
+    fn move_clouds(&mut self) {
+        let whole = |(x, y)| (px(x), px(y));
+        let eye = whole(self.body.px());
+        let before = self.trail.first().map_or(eye, |&eye| whole(eye));
+        let turns = (self.rays > 0 && matches!(self.stage, FOG_CIRCLES | FOG_WAITS))
+            .then(|| self.age.checked_sub(RINGS_LAST.0))
+            .flatten()
+            .filter(|_| self.age < RINGS_LAST.1);
+        if self.clouds.is_empty() {
+            self.clouds = FOG
+                .map(|(dx, dy, ..)| (eye.0 + px(dx), eye.1 + px(dy)))
+                .into();
+        }
+        for (i, (cloud, (dx, dy, _, follows))) in self.clouds.iter_mut().zip(FOG).enumerate() {
+            let home = (eye.0 + px(dx), eye.1 + px(dy));
+            if let Some(time) = turns {
+                let i = i as i32;
+                let (first, (count, far, turn)) = match i {
+                    0..8 => (24, FOG_RINGS[0]),
+                    _ => (32, FOG_RINGS[1]),
+                };
+                let step = first + (i % 8) * 64 / count + time as i32 * turn;
+                let angle = step.rem_euclid(64) * 720 / 64;
+                *cloud = (
+                    eye.0 + sine(angle + 180) * far * 256 / UNIT,
+                    eye.1 + sine(angle) * far * 256 / UNIT,
+                );
+                continue;
+            }
+            // Who was at its place goes with the eye.
+            let still = (before.0 + px(dx), before.1 + px(dy)) == *cloud;
+            let (to, speed) = match follows {
+                Some(late) if self.stage == FOG_CROSSES => {
+                    if self.time <= late {
+                        continue;
+                    }
+                    (eye, CLOUD_SPEEDS.0)
+                }
+                _ if still => {
+                    *cloud = home;
+                    continue;
+                }
+                _ => (home, CLOUD_SPEEDS.1),
+            };
+            let (dx, dy) = (to.0 - cloud.0, to.1 - cloud.1);
+            let distance = (dx * dx + dy * dy).isqrt().max(1);
+            if distance <= speed {
+                *cloud = to;
+                continue;
+            }
+            cloud.0 += dx * speed / distance;
+            cloud.1 += dy * speed / distance;
         }
     }
 

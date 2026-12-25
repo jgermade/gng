@@ -130,11 +130,19 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
     let picture = advance(&mut game, 300);
     assert!(lit(&picture, 0..224) > 15_000);
     assert!(red(&advance(&mut game, 200)) > red(&picture) + 500);
-    // Any button ends it, and only the text is left.
+    // Any button ends it, and the letters burn on black.
     game.step(Input(Input::FIRE));
     assert_eq!(game.phase(), Phase::GameOver);
-    let over = advance(&mut game, 1);
-    assert!((1..1_000).contains(&lit(&over, 0..224)));
+    assert_eq!(lit(&advance(&mut game, 1), 0..224), 0);
+    let flames = lit(&advance(&mut game, 25), 80..112);
+    let over = advance(&mut game, 50);
+    let letters = lit(&over, 88..104);
+    assert!(
+        (500..1_500).contains(&letters) && flames > letters,
+        "{flames}, {letters}"
+    );
+    assert_eq!(lit(&over, 0..224), letters);
+    assert_eq!(lit(&advance(&mut game, 120), 0..224), 0, "all is gone");
 }
 
 #[test]

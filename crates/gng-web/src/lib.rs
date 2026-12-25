@@ -4,7 +4,7 @@
 //! The module is single threaded and each function borrows the state only while it runs.
 
 use gng_audio::Player;
-use gng_core::{Event, Game, Input, Phase, Weapon};
+use gng_core::{Event, Game, Input, Phase, Ranking, Weapon};
 use gng_render::Frame;
 use gng_rom::Rom;
 use std::cell::RefCell;
@@ -77,10 +77,41 @@ pub extern "C" fn restart() {
     });
 }
 
-/// 1 while the title waits for the start button, which then is not for the menu.
+/// 1 while the title, or the book of "CONTINUE", waits for the start button, which then is not for
+/// the menu.
 #[no_mangle]
-pub extern "C" fn on_title() -> u32 {
-    with(|s| u32::from(s.game.as_ref().is_some_and(|g| g.phase() == Phase::Title)))
+pub extern "C" fn waits_for_start() -> u32 {
+    let waits = |g: &Game| matches!(g.phase(), Phase::Title | Phase::Continue);
+    with(|s| u32::from(s.game.as_ref().is_some_and(waits)))
+}
+
+/// Copies the ranking to the buffer of the ZIP file and returns its address. It has
+/// [`ranking_len`] bytes.
+#[no_mangle]
+pub extern "C" fn ranking_ptr() -> *const u8 {
+    with(|s| {
+        s.upload = s
+            .game
+            .as_ref()
+            .map_or(Vec::new(), |g| g.ranking().to_bytes().to_vec());
+        s.upload.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ranking_len() -> usize {
+    Ranking::SIZE
+}
+
+/// Takes the ranking of another day from the buffer. What is not a ranking is ignored.
+#[no_mangle]
+pub extern "C" fn ranking_load() {
+    with(|s| {
+        let kept = Ranking::from_bytes(&std::mem::take(&mut s.upload));
+        if let (Some(game), Some(ranking)) = (&mut s.game, kept) {
+            game.set_ranking(ranking);
+        }
+    });
 }
 
 /// Sound numbers of the original game: below 32 are songs, from 32 on effects.
@@ -175,6 +206,9 @@ fn sound(event: Event, level: usize, weapon: Option<Weapon>) -> u8 {
         Event::BossDie => 0x57,
         Event::Clear => 0x02,
         Event::GameOver => 0x01,
+        Event::Name => 0x04,
+        Event::Ranking => 0x06,
+        Event::Continue => 0x0B,
     }
 }
 

@@ -1,5 +1,6 @@
 //! Game flow: spawning, collisions between actors, scoring, lives and the camera.
 
+use crate::over::{self, Count, Ranking, Writing};
 use crate::parade::Moment;
 use crate::{
     actors::{fourth, second, third, Actor, ChestRules, Flight, Item, Kind, Path, World},
@@ -55,6 +56,11 @@ pub enum Phase {
     /// Between them, the enemies and their names.
     Parade,
     GameOver,
+    /// The player writes a name for the ranking.
+    Name,
+    Ranking,
+    /// A book counts while the game can go on.
+    Continue,
 }
 
 /// Things that happened during a frame, for sound effects.
@@ -137,6 +143,9 @@ pub enum Event {
     Parade,
     Clear,
     GameOver,
+    Name,
+    Ranking,
+    Continue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +219,8 @@ pub struct Game {
     score: u32,
     best: u32,
     spawn_timer: u32,
+    /// Where the legs of the last boss were in the last frame.
+    legs: Vec<Block>,
     /// Frames until the burning ceiling of the second stage spills.
     fire_timer: u32,
     /// Fire bats seen, which gives the pause until the next one.
@@ -232,6 +243,11 @@ pub struct Game {
     finished: bool,
     /// Times that all the stages were completed.
     rounds: u32,
+    ranking: Ranking,
+    /// The row of the ranking for the last game.
+    place: Option<usize>,
+    writing: Writing,
+    count: Count,
     events: Vec<Event>,
 }
 
@@ -250,6 +266,7 @@ impl Game {
         let level = Level::load(&rom, 0);
         let size = level.size();
         let world = Level::load(&rom, map::LEVEL);
+        let ranking = Ranking::new(&rom);
         let mut game = Self {
             player: Player::new(
                 stage1::START.0,
@@ -286,8 +303,9 @@ impl Game {
             lives: LIVES,
             next_life: EXTRA_LIVES[0],
             score: 0,
-            best: 35_000,
+            best: ranking.rows()[0].points,
             spawn_timer: 0,
+            legs: Vec::new(),
             fire_timer: 0,
             bats: 0,
             key_falls: false,
@@ -303,6 +321,10 @@ impl Game {
             acted: Input::default(),
             finished: false,
             rounds: 0,
+            ranking,
+            place: None,
+            writing: Writing::new(),
+            count: Count::default(),
             events: Vec::new(),
         };
         game.reset_stage();
@@ -333,6 +355,24 @@ impl Game {
     }
     pub fn ending_view(&self) -> Option<ending::View> {
         ending::view(&self.rom, self.time)
+    }
+    pub fn ranking(&self) -> &Ranking {
+        &self.ranking
+    }
+    /// Brings back a ranking of another day.
+    pub fn set_ranking(&mut self, ranking: Ranking) {
+        self.ranking = ranking;
+        self.best = self.best.max(ranking.rows()[0].points);
+    }
+    /// What the screens after the last life show now, or nothing if the screen is black.
+    pub fn over_view(&self) -> Option<over::View> {
+        let (rom, time) = (&self.rom, self.time);
+        match self.phase {
+            Phase::Name => over::writing_view(rom, &self.writing, time),
+            Phase::Ranking => over::ranking_view(rom, &self.ranking, self.place, time),
+            Phase::Continue => over::count_view(self.count, time),
+            _ => None,
+        }
     }
     /// What the old man, or the lady, shows now.
     pub fn advice_view(&self) -> advice::View {
@@ -483,6 +523,7 @@ impl Game {
         self.key_falls = false;
         self.door_wait = 0;
         self.spawn_timer = 60;
+        self.legs.clear();
         self.chests = 0;
         if self.enters {
             let boards = stage6::BOARDS.map(|(x, y, wait)| Actor::new(Kind::Board { wait }, x, y));
@@ -575,11 +616,9 @@ impl Game {
                         (current as i32 + pressed.dir()).rem_euclid(PLAYABLE_LEVELS.len() as i32);
                     self.select_level(PLAYABLE_LEVELS[next as usize]);
                 } else if start {
-                    self.score = 0;
+                    self.refill();
                     self.rank = Rank::new();
                     self.finished = false;
-                    self.lives = LIVES;
-                    self.next_life = EXTRA_LIVES[0];
                     self.checkpoint = 0;
                     // Who begins with the last boss could not beat him with the lance.
                     let last = self.level_index == stage6::LEVEL;
@@ -610,14 +649,87 @@ impl Game {
             Phase::Ending => self.show_ending(start),
             Phase::Parade => self.show_parade(start),
             Phase::GameOver => {
-                if self.time > 120 && start || self.time > 900 {
-                    self.quit();
+                if self.time >= over::STAGE {
+                    self.end_game();
                 }
             }
+            Phase::Name => self.write_name(input, pressed),
+            Phase::Ranking => {
+                if self.time == over::RANKING.start {
+                    self.events.push(Event::Ranking);
+                }
+                if self.time >= over::RANKING.end {
+                    self.offer_continue();
+                }
+            }
+            Phase::Continue => self.wait_to_continue(pressed),
         }
         while self.score >= self.next_life {
             self.lives += 1;
             self.next_life = life_after(self.next_life);
+        }
+    }
+
+    /// Lives and points of a new game.
+    fn refill(&mut self) {
+        self.score = 0;
+        self.lives = LIVES;
+        self.next_life = EXTRA_LIVES[0];
+    }
+
+    /// After "GAME OVER", the best players write their names.
+    fn end_game(&mut self) {
+        self.best = self.best.max(self.score);
+        self.place = self.ranking.place(self.score);
+        if self.is_exploration() {
+            self.quit();
+        } else if self.place.is_some() {
+            self.writing = Writing::new();
+            self.events.push(Event::Blackout);
+            self.enter(Phase::Name);
+        } else {
+            self.offer_continue();
+        }
+    }
+
+    fn write_name(&mut self, input: Input, pressed: Input) {
+        if self.time == Writing::BEFORE {
+            self.events.push(Event::Name);
+        }
+        if self.writing.step(self.time, input, pressed) {
+            if let Some(place) = self.place {
+                let (name, points) = (self.writing.name(), self.score);
+                self.ranking.insert(place, over::Row { name, points });
+            }
+            self.enter(Phase::Ranking);
+        }
+    }
+
+    /// Who beat the last boss has nothing to continue.
+    fn offer_continue(&mut self) {
+        if self.finished {
+            self.quit();
+        } else {
+            self.count = Count::default();
+            self.events.push(Event::Blackout);
+            self.enter(Phase::Continue);
+        }
+    }
+
+    fn wait_to_continue(&mut self, pressed: Input) {
+        if self.time == Count::BEFORE {
+            self.events.push(Event::Continue);
+        }
+        if pressed.held(Input::START) {
+            // Arthur keeps his weapon and the place where he was, and the game is a bit easier, as
+            // when he loses any life.
+            self.refill();
+            self.rank.lose_life(self.rounds);
+            self.reset_stage();
+            self.events.push(Event::Blackout);
+            self.enter(Phase::Map);
+        } else if self.count.step(self.time, pressed) {
+            self.quit();
         }
     }
 
@@ -950,13 +1062,27 @@ impl Game {
         self.blocks.extend(self.bridge.map(stage4::bridge));
         if let Some(lucifer) = self.boss.as_ref().and_then(Boss::lucifer) {
             self.blocks.extend(lucifer.floor().blocks());
-            // Who is where a foot lands goes up with it.
+            /// Height of Arthur over what he stands on.
+            const STANDS: i32 = 24;
+            let legs: Vec<_> = lucifer.legs().collect();
             let (x, y) = self.player.body.px();
-            let under = |b: &Block| (b.left..b.right).contains(&x) && y < b.top + ARTHUR_STANDS;
-            if let Some(foot) = lucifer.feet().find(under).filter(|b| y > b.bottom) {
-                self.player.body.y = crate::px(foot.top + ARTHUR_STANDS);
+            let on = |b: &Block| (b.left..b.right).contains(&x) && y == b.top + STANDS;
+            let under = |b: &Block| {
+                let feet = b.bottom + 1..b.top + STANDS;
+                !b.platform && (b.left..b.right).contains(&x) && feet.contains(&y)
+            };
+            if let Some(i) = self.legs.iter().position(on) {
+                // They take Arthur with them, and there is nothing under him when they are gone.
+                if let Some(leg) = legs.get(i) {
+                    self.player.body.x += crate::px(leg.left - self.legs[i].left);
+                    self.player.body.y += crate::px(leg.top - self.legs[i].top);
+                }
+            } else if let Some(foot) = legs.iter().find(|b| under(b)) {
+                // Who is where a foot lands goes up with it.
+                self.player.body.y = crate::px(foot.top + STANDS);
             }
-            self.blocks.extend(lucifer.feet());
+            self.blocks.extend(&legs);
+            self.legs = legs;
         }
         let (cx, cy) = self.camera;
         // One wall of the fifth stage stays while a titan of that room is alive.

@@ -136,3 +136,32 @@ fn the_ending_goes_from_the_golden_floor_to_the_last_picture() {
     let over = advance(&mut game, 1);
     assert!((1..1_000).contains(&lit(&over, 0..224)));
 }
+
+#[test]
+fn the_name_the_ranking_and_the_book_are_drawn() {
+    let Some(mut game) = game() else { return };
+    game.set_ranking(gng_core::Ranking::from_bytes(&b"AAA\0\0\0\0".repeat(5)).unwrap());
+    game.step(Input(0));
+    game.step(Input(Input::START));
+    while game.phase() != Phase::Name {
+        let skips = matches!(game.phase(), Phase::Intro | Phase::Map);
+        let fire = skips && game.phase_time() % 2 == 1;
+        game.step(Input(u8::from(fire) * Input::FIRE));
+    }
+    assert_eq!(lit(&advance(&mut game, 30), 0..224), 0);
+    // The golden frame, and the letters inside.
+    let name = advance(&mut game, 50);
+    assert!(lit(&name, 0..50) > 8_000);
+    assert!((500..10_000).contains(&lit(&name, 160..224)));
+    game.step(Input(Input::FIRE));
+    let ranking = advance(&mut game, 20);
+    assert_eq!(game.phase(), Phase::Ranking);
+    assert!(lit(&ranking, 0..50) > 8_000);
+    while game.phase() == Phase::Ranking {
+        game.step(Input(0));
+    }
+    let book = advance(&mut game, 60);
+    assert_eq!(game.phase(), Phase::Continue);
+    assert_eq!(lit(&book, 0..60) + lit(&book, 164..224), 0);
+    assert!(lit(&book, 112..160) > 3_000);
+}

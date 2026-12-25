@@ -1,7 +1,7 @@
 //! Fights against the last boss with the real ROM, given by the `GNG_ROM` environment variable.
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
-use gng_core::{EndingView, Event, Game, Image, Input, Phase};
+use gng_core::{EndingView, Event, Game, Image, Input, Phase, Ranking};
 use gng_rom::Rom;
 
 const LEVEL: usize = 9;
@@ -189,6 +189,8 @@ fn the_last_boss_can_be_beaten() {
     println!("won after {won:?} frames, mouth {mouth}");
     assert!(won.is_some() && (5..=14).contains(&hits), "{hits} hits");
     let score = g.hud().score;
+    let beginners = Ranking::from_bytes(&b"AAA\0\0\0\0".repeat(5));
+    g.set_ranking(beginners.unwrap());
     assert!(score >= 10_000);
     // Then all goes dark, and the princess comes back.
     let clock = g.hud().seconds;
@@ -205,10 +207,16 @@ fn the_last_boss_can_be_beaten() {
     assert_eq!((g.phase(), songs), (Phase::Ending, 1));
     see_the_ending(&mut g);
     assert_eq!(g.phase(), Phase::GameOver);
-    for _ in 0..902 {
+    for _ in 0..200 {
+        g.step(Input(0));
+    }
+    // Who beat him has a name in the ranking if the score is good, but nothing to continue.
+    assert_eq!(g.phase(), Phase::Name);
+    for _ in 0..1384 + 326 {
         g.step(Input(0));
     }
     assert_eq!(g.phase(), Phase::Title);
+    assert_eq!(g.ranking().rows()[0].points, score);
     assert!(g.hud().best >= score);
 }
 
@@ -229,4 +237,54 @@ fn the_boards_of_the_door_fall_after_arthur() {
     }
     assert_eq!(boards(&g), 0);
     assert!(g.player().alive());
+}
+
+#[test]
+fn his_legs_carry_arthur() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    // Over a knee: he falls on it, and it takes him up, and down where the foot lands this time.
+    g.hang(330, 170);
+    let mut heights = Vec::new();
+    for _ in 0..600 {
+        g.protect(9);
+        g.step(Input(0));
+        let at = g.player().body.px();
+        if heights.last() != Some(&at) && [152, 176, 200].contains(&at.1) {
+            heights.push(at);
+        }
+    }
+    println!("{heights:?}");
+    assert_eq!(
+        heights[..5],
+        [(330, 152), (330, 176), (362, 200), (330, 176), (362, 152)]
+    );
+}
+
+#[test]
+fn feet_on_the_floor_stop_arthur() {
+    let Some(mut g) = game() else { return };
+    enter(&mut g);
+    g.hang(264, 72);
+    for _ in 0..60 {
+        g.protect(9);
+        g.step(Input(Input::RIGHT));
+    }
+    assert_eq!(g.player().body.px(), (287, 72));
+    // He gets on the foot with a jump, and jumps through the knee.
+    g.hang(320, 100);
+    let mut top = 0;
+    for t in 0..60 {
+        g.protect(9);
+        g.step(Input(if (20..23).contains(&t) {
+            Input::JUMP
+        } else {
+            0
+        }));
+        if t == 19 {
+            assert_eq!(g.player().body.px(), (320, 88));
+        }
+        top = top.max(g.player().body.px().1);
+    }
+    assert!((126..=130).contains(&top), "{top}");
 }

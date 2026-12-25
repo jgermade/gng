@@ -26,7 +26,7 @@ player. Out for now: two alternating players, service menus, other regional sets
 | 7d | Pause menu, with settings and keys | Done, waiting for the owner's review |
 | 7e | Stage 5, with its boss | Done, waiting for the owner's review |
 | 7f | Last boss (level 9 of the ROM) | Done, waiting for the owner's review |
-| 8 | Story, ranking, demonstration, and continue (title, opening scene, map, second loop, ending and parade of enemies are done) | Pending |
+| 8 | Story before the title and demonstration (title, opening scene, map, second loop, ending, parade of enemies, ranking and continue are done) | Pending |
 
 ### Gaps of stage 1 (milestone 5)
 

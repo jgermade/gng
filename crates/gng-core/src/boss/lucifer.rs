@@ -765,22 +765,31 @@ impl Lucifer {
         (picture, foot)
     }
 
-    /// The feet that are on the floor are solid.
-    pub fn feet(&self) -> impl Iterator<Item = Block> + '_ {
+    /// The feet and the knees are solid, but only feet on the floor stop Arthur from other sides
+    /// than the top. They are always in the same order.
+    pub fn legs(&self) -> impl Iterator<Item = Block> + '_ {
         const FLOOR: i32 = 64;
-        /// Its ends in the left foot, from its place.
-        const ENDS: (i32, i32) = (-28, 15);
+        /// Ends of a left foot and of its knee, from the place of the foot, and height of the
+        /// knee over the foot.
+        const FOOT: (i32, i32) = (-27, 12);
+        const KNEE: (i32, i32) = (-19, 20);
+        const TALL: i32 = 64;
+        const THICK: i32 = 16;
         let there = [false, true].into_iter().filter(|_| !self.defeated());
-        there.filter_map(|right| {
+        there.flat_map(|right| {
             let (x, y) = self.leg(right).1;
-            let ends = [mirror(x + ENDS.0, right), mirror(x + ENDS.1, right)];
-            (y == FLOOR).then(|| Block {
-                left: ends[0].min(ends[1]),
-                right: ends[0].max(ends[1]),
-                bottom: y - 18,
-                top: y - 2,
-                only_arthur: true,
-                ..Block::default()
+            [(FOOT, 0), (KNEE, TALL)].map(|((from, to), over)| {
+                let ends = [mirror(x + from, right), mirror(x + to, right)];
+                let top = y + over;
+                Block {
+                    left: ends[0].min(ends[1]),
+                    right: ends[0].max(ends[1]),
+                    bottom: top - THICK,
+                    top,
+                    platform: over > 0 || y > FLOOR,
+                    only_arthur: true,
+                    ..Block::default()
+                }
             })
         })
     }

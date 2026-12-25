@@ -28,8 +28,15 @@ export async function loadEngine(url) {
     },
     /** Leaves the game and shows the title. */
     restart() { wasm.restart(); },
-    /** Whether the title is shown, which waits for the start button. */
-    onTitle() { return wasm.on_title() === 1; },
+    /** The best scores, as bytes to keep, and how to bring them back. */
+    ranking() { return [...bytes(wasm.ranking_ptr(), wasm.ranking_len())]; },
+    setRanking(ranking) {
+      const at = wasm.upload_buffer(ranking.length);
+      bytes(at, ranking.length).set(ranking);
+      wasm.ranking_load();
+    },
+    /** Whether the title, or the book of "CONTINUE", is shown: both wait for the start button. */
+    waitsForStart() { return wasm.waits_for_start() === 1; },
     /** Draws the current frame into an ImageData. */
     draw(image) {
       image.data.set(bytes(wasm.draw(), WIDTH * HEIGHT * 4));

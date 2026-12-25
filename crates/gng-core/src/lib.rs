@@ -15,6 +15,7 @@ mod input;
 mod intro;
 mod magic;
 mod map;
+mod over;
 mod parade;
 mod physics;
 mod player;
@@ -35,6 +36,7 @@ pub use input::Input;
 pub use intro::{Background, View as IntroView, CAMERA as INTRO_CAMERA, DEMON_CAMERA, LIGHT};
 pub use magic::Charge;
 pub use map::View as MapView;
+pub use over::{Ranking, Row, View as OverView};
 pub use parade::View as ParadeView;
 pub use player::{Armor, Player, Weapon};
 

@@ -27,6 +27,20 @@ export function keep(name, value) {
   try { localStorage.setItem(NAME, JSON.stringify(settings)); } catch { /* until the page closes */ }
 }
 
+const RANKING = 'gng-ranking';
+
+/** The best scores of this device, or nothing if there are none. */
+export function keptRanking() {
+  try {
+    const ranking = JSON.parse(localStorage.getItem(RANKING));
+    return Array.isArray(ranking) ? ranking : null;
+  } catch { return null; }
+}
+
+export function keepRanking(ranking) {
+  try { localStorage.setItem(RANKING, JSON.stringify(ranking)); } catch { /* until the page closes */ }
+}
+
 /** Gives a key to an action in place of another one. The action that had it takes that one. */
 export function exchangeKey(keys, action, place, code) {
   const changed = structuredClone(keys);

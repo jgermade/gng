@@ -143,6 +143,20 @@ const server = http.createServer((req, res) => {
     assert.strictEqual(await page.textContent('[data-key="jump 0"]'), 'Z');
     await press('Escape', 'Escape');
 
+    // The best scores are kept as bytes, and what is not a ranking is ignored.
+    const rom = fs.readFileSync(process.env.GNG_ROM).toString('base64');
+    const [first, kept, bad] = await page.evaluate(async (zip) => {
+      const engine = await (await import('./engine.js')).loadEngine('gng.wasm');
+      engine.load(Uint8Array.from(atob(zip), (c) => c.charCodeAt(0)));
+      const first = engine.ranking();
+      const best = [66, 66, 66, 160, 134, 1, 0, ...first.slice(0, 28)];
+      engine.setRanking(best);
+      const kept = String(engine.ranking()) === String(best);
+      engine.setRanking([1, 2, 3]);
+      return [first.length, kept, String(engine.ranking()) !== String(best)];
+    }, rom);
+    assert.deepStrictEqual([first, kept, bad], [35, true, false], 'the ranking is kept');
+
     // Start again leaves the game for the title, which then does not change by itself.
     await page.waitForTimeout(200);
     await press('Enter');

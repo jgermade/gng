@@ -18,7 +18,7 @@ const REPEAT_AFTER = 400;
 const REPEAT_EACH = 120;
 
 /**
- * `game` has what the menu cannot do by itself: `started()`, `onTitle()`, `pause(on)`, `restart()`,
+ * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
  * `setVolume(percent)`, `chooseRom()` and `forgetRom()`.
  */
 export function createMenu(game) {
@@ -229,7 +229,7 @@ export function createMenu(game) {
   function usePad(name) {
     use('pad');
     if (menu.hidden) {
-      if (name === 'start' && !game.onTitle()) open();
+      if (name === 'start' && !game.waitsForStart()) open();
     } else if (name === 'accept') accept();
     else if (name === 'back') back();
     else if (name === 'bar') changeBar();

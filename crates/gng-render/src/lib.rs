@@ -1,6 +1,7 @@
 //! Software renderer: draws a [`Game`] into an RGBA frame of 384x224 pixels.
 
 mod hud;
+mod over;
 mod title;
 mod town;
 
@@ -387,6 +388,10 @@ impl Frame {
         }
         if game.phase() == Phase::Map {
             self.world_map(game);
+            return;
+        }
+        if matches!(game.phase(), Phase::Name | Phase::Ranking | Phase::Continue) {
+            self.after_game(game);
             return;
         }
         let parade = match game.phase() {

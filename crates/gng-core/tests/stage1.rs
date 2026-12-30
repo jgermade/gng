@@ -646,3 +646,41 @@ fn a_wide_screen_does_not_make_him_throw_less() {
     let (narrow, wide) = (throws(384), throws(640));
     assert!(wide.abs_diff(narrow) <= narrow / 5, "{narrow} and {wide}");
 }
+
+#[test]
+fn what_reapers_carry_rests_on_the_ground() {
+    let Some(mut game) = game() else { return };
+    let mut seen = Vec::new();
+    for x in [192, 360, 584, 700] {
+        game.teleport(x, 90);
+        for t in 0..4000u32 {
+            game.protect(9);
+            let turn = if t / 40 % 2 == 0 {
+                Input::LEFT
+            } else {
+                Input::RIGHT
+            };
+            game.step(Input(if t % 12 < 3 { Input::FIRE } else { turn }));
+            if (game.player().body.px().0 - x).abs() > 24 {
+                game.teleport(x, 90);
+            }
+            for s in game.sprites() {
+                // A statue, that never moves.
+                if matches!(s.image, Image::Table(0x4_A8BA, 19 | 20)) {
+                    seen.push((s.x, s.y));
+                }
+            }
+        }
+    }
+    seen.sort_unstable();
+    seen.dedup();
+    assert!(!seen.is_empty(), "none was seen");
+    for (x, y) in seen {
+        let top = (0..y).rev().find(|h| game.level().solid(x, *h));
+        let height = y - top.unwrap_or(0) - 1;
+        assert!(
+            (18..=26).contains(&height),
+            "{height} over the ground at {x}"
+        );
+    }
+}

@@ -92,6 +92,20 @@ pub fn objects(rom: &Rom, list: std::ops::Range<u32>) -> impl Iterator<Item = Ob
     found.into_iter()
 }
 
+/// The first chest of each half of a stage has a point of its own type, that begins to count
+/// them again when it comes into play.
+pub fn restarts_chests(level: usize, point: &Placement) -> bool {
+    let first = match level {
+        0 => [32, 3280],
+        1 => [684, 4421],
+        crate::stage3::LEVEL => [304, 2090],
+        crate::stage4::LEVEL => [208, 2776],
+        crate::stage5::LEVEL => [112, 1056],
+        _ => return false,
+    };
+    matches!(point.kind, Kind::Bait { .. }) && first.contains(&point.x)
+}
+
 /// Height of a reaper over the ground.
 pub const REAPER_STANDS: i32 = 17;
 

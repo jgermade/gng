@@ -400,7 +400,7 @@ pub struct World<'a> {
     pub armor: Armor,
     /// Weapons that can be found now, all with the same chance.
     pub drops: [Weapon; 16],
-    /// Chests seen since the beginning of the stage.
+    /// Chests seen since the beginning of this half of the stage.
     pub chests: &'a mut u32,
     pub rules: ChestRules,
     /// How hard the enemies are.
@@ -430,7 +430,7 @@ enum Content {
     Cannon,
 }
 
-/// Content of the `n`th chest of the stage for what Arthur wears.
+/// Content of the `n`th chest of a half of the stage for what Arthur wears.
 fn chest_content(n: u32, armor: Armor, rules: ChestRules) -> Content {
     match (n % 8, armor) {
         (1..=3 | 5..=7, Armor::Gold) if rules.cannon => Content::Cannon,

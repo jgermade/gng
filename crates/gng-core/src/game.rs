@@ -245,7 +245,7 @@ pub struct Game {
     wind: Rng,
     /// How it pushes Arthur in the first stage.
     gale: stage1::Gale,
-    /// Chests seen since the beginning of the stage.
+    /// Chests seen since the beginning of this half of the stage.
     chests: u32,
     rank: Rank,
     /// Which of the games that play themselves comes next.
@@ -1620,6 +1620,9 @@ impl Game {
                             >= stage4::MOST_CATERPILLARS + more_caterpillars
                     {
                         continue;
+                    }
+                    if stage::restarts_chests(self.level_index, p) {
+                        self.chests = 0;
                     }
                     self.actors.push((Actor::new(p.kind, p.x, p.y), Some(i)));
                 }

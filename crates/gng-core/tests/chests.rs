@@ -85,3 +85,30 @@ fn chests_need_arthur_at_their_height() {
         assert_eq!(cross(&mut game, point, 1).is_some(), rises, "{point:?}");
     }
 }
+
+#[test]
+fn the_second_half_begins_again_with_the_magician() {
+    let Some(mut game) = game(0) else { return };
+    for point in [(870, 72), (1388, 100), (3280, 104)] {
+        assert!(cross(&mut game, point, 1).is_some(), "{point:?}");
+    }
+    // The chest is at the left. Weapons only reach it from the ground if he crouches.
+    let mut found = Vec::new();
+    for t in 0..600 {
+        game.protect(9);
+        let buttons = match t {
+            ..60 => Input::LEFT,
+            _ if t % 30 < 3 => Input::DOWN | Input::FIRE,
+            _ => Input::DOWN,
+        };
+        game.step(Input(buttons));
+        found.extend(game.sprites().iter().filter_map(|s| match s.image {
+            Image::Table(table @ (0x4_8FB6 | 0x4_A8BA), _) => Some(table),
+            _ => None,
+        }));
+        if !found.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(found.first(), Some(&0x4_8FB6));
+}

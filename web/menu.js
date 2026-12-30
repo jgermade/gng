@@ -24,7 +24,7 @@ const REPEAT_EACH = 120;
 
 /**
  * `game` has what the menu cannot do by itself: `started()`, `waitsForStart()`, `pause(on)`, `restart()`,
- * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()`,
+ * `applyPicture()`, `setVolume(percent)`, `chooseRom()`, `forgetRom()`, `leave()`, or null if there is nowhere to go,
  * `saves` with `look(slot)`, `save(slot)`, `load(slot)`, `remove(slot)` and `playing()`, and `touch`, the editor of the controls on the screen.
  */
 export function createMenu(game) {
@@ -376,12 +376,17 @@ export function createMenu(game) {
     game.touch.open(() => { menu.hidden = false; openPage('controls-page'); });
   });
   $('reset-keys').addEventListener('click', () => { keep('keys', structuredClone(DEFAULT_KEYS)); showKeys(); });
+  // Inside of another program, the ROM is its matter.
+  menu.querySelector('[data-page="rom-page"]').hidden = game.leave !== null;
+  $('leave').hidden = game.leave === null;
+  $('leave').addEventListener('click', () => game.leave());
   $('change-rom').addEventListener('click', game.chooseRom);
   $('forget-rom').addEventListener('click', game.forgetRom);
   apply();
 
   return {
     offer,
+    open,
     close,
     /** Says something that went wrong. */
     say,

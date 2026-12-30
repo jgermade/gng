@@ -34,6 +34,17 @@ more of the stage at the sides, and soft edges, that round the steps of the outl
 The game is saved by itself while it is played, and the last one is offered the next time the page is
 opened. The menu also has five slots to save it at will.
 
+## Inside of a launcher
+
+Each release also has `gng.tar.gz`: the same game as an engine with the contract of
+[`@wasm-gaming/engine-specs`](https://github.com/wasm-gaming/engine-specs), for launchers as
+[play.germade](https://github.com/jgermade/play.germade). The launcher supplies the ROM set of the
+player, and the saved games go to its folder for the game. To build it, after `tools/build.sh`:
+
+```bash
+tools/build-engine.sh
+```
+
 ## Documentation
 
 - [`STACK.md`](STACK.md) — architecture, commands and rules specific to this project.

@@ -35,16 +35,25 @@ jobs:
           echo "::notice::Tests that need the ROM set were skipped. Run them locally with GNG_ROM."
 
       - name: Build
-        run: tools/build.sh
+        run: |
+          tools/build.sh
+          tools/build-engine.sh
 
       - name: Browser test
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" "playwright@$PLAYWRIGHT"
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tools/browser-test.cjs
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tools/engine-test.cjs
 
       - uses: actions/upload-artifact@v7
         with:
           name: gng-web
           path: dist/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gng-engine
+          path: dist-engine/gng/
           if-no-files-found: error

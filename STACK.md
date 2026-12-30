@@ -70,6 +70,10 @@ The browser tests need Playwright with Chromium.
 - `cargo run --release -p gng-audio --example sound -- <zip> s1 5000 out.wav` renders a song
   (`s<n>`) or an effect (`e<n>`).
 
+## Texts of the page
+
+Written in English as `t('…')`, and translated in `web/i18n.js`. The browser test fails if one is missing there.
+
 ## Releases
 
 - `build.yml` runs for every commit to `main`: format, lints, tests, build and browser test. It keeps `dist/` as an

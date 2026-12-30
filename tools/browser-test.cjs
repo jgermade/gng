@@ -18,6 +18,39 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(file));
 });
 
+/** Every text is in the dictionary, with its values, and there is nothing else in it. */
+async function testLanguages(browser, url) {
+  const page = await browser.newPage({ locale: 'es-ES' });
+  await page.goto(url);
+  const [ofPage, spanish] = await page.evaluate(async () => {
+    const { SPANISH, eachText } = await import('./i18n.js');
+    const html = await (await fetch('index.html')).text();
+    const found = [];
+    eachText(new DOMParser().parseFromString(html, 'text/html'), (text) => { found.push(text); return text; });
+    return [found, SPANISH];
+  });
+  const used = new Set(ofPage);
+  for (const name of fs.readdirSync(root).filter((file) => file.endsWith('.js'))) {
+    const code = fs.readFileSync(path.join(root, name), 'utf8');
+    for (const [, text] of code.matchAll(/\bt\('([^']+)'/g)) used.add(text);
+  }
+  // Those of the engine.
+  const errors = /file is not a readable|^file \{name\}/;
+  // The same in both.
+  const names = ['4:3'];
+  assert.deepStrictEqual([...used].filter((text) => !(text in spanish) && !names.includes(text)), [], 'texts without translation');
+  assert.deepStrictEqual(Object.keys(spanish).filter((text) => !used.has(text) && !errors.test(text)), [], 'translations of nothing');
+  const values = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join();
+  for (const [text, other] of Object.entries(spanish)) assert.strictEqual(values(other), values(text), text);
+
+  assert.strictEqual(await page.getAttribute('html', 'lang'), 'es', 'the browser sets the language');
+  assert.strictEqual(await page.textContent('label.button'), 'Elegir archivo de la ROM');
+  await page.setInputFiles('#rom', { name: 'bad.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') });
+  await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('el archivo no es un ZIP'));
+  if (shots) await page.screenshot({ path: `${shots}start-es.png` });
+  await page.close();
+}
+
 /** A phone: two thumbs at once, and the full screen only while it is held sideways. */
 async function testPhone(browser, url, errors) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -200,6 +233,7 @@ async function testPhone(browser, url, errors) {
   });
 
   await page.goto(url);
+  await testLanguages(browser, url);
   await page.setInputFiles('#rom', { name: 'bad.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') });
   await page.waitForFunction(() => document.getElementById('status').textContent.length > 0
     && !document.getElementById('status').textContent.startsWith('Reading'));

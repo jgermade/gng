@@ -4,7 +4,7 @@
 import { GngSDK } from '../gng.sdk.js';
 
 export async function mount(target, host) {
-  const sdk = new GngSDK()
+  const sdk = new GngSDK({ config: { language: host.locale } })
     .assets({ rom: host.assets.rom })
     .storage({ namespace: host.storage.namespace })
     .mount(target)

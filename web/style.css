@@ -159,7 +159,9 @@ canvas:focus-visible { outline: none; }
 .chip { padding: 0 .4em; border-radius: .25em; background: #00000066; font-size: .8em; }
 .chip i { margin-right: .3em; font-style: normal; color: var(--accent); }
 .lives i { color: #f2566a; }
-.do { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .35em; align-self: end; }
+.do { container-type: inline-size; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: .35em; align-self: end; }
+/* Two words side by side, also the longer ones of other languages. */
+#menu .do button:not(:only-child) { font-size: min(1em, 12cqi); }
 /* The buttons are at the same height, with or without a game. */
 .card { grid-template-rows: auto auto 1fr; }
 .card:not(.empty) { grid-template-rows: none; }

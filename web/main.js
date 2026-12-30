@@ -2,6 +2,7 @@ import { loadEngine } from './engine.js';
 import { createAudio } from './audio.js';
 import { followOrientation } from './fullscreen.js';
 import { host } from './host.js';
+import { t, translateError, translatePage } from './i18n.js';
 import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
@@ -16,6 +17,7 @@ const FRAME_MS = 1000 / 60;
 const SAVE_EACH = 5000;
 const $ = (id) => document.getElementById(id);
 
+translatePage();
 const engine = loadEngine('gng.wasm');
 // Before the input, to take the fingers while the controls are moved.
 const touch = createTouchEditor();
@@ -148,13 +150,13 @@ async function start(bytes) {
 async function pick(file) {
   if (!file) return;
   const say = game ? menu.say : (text) => { $('status').textContent = text; };
-  say('Reading the ROM…');
+  say(t('Reading the ROM…'));
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await start(bytes);
     remember(bytes);
   } catch (error) {
-    say(error.message);
+    say(translateError(error.message));
   }
 }
 
@@ -177,10 +179,10 @@ if (host) {
       /** Keeps the game before the page is taken away. */
       async end() { saveAlone(); await storage.written(); },
     });
-  } catch (error) { host.failed(error); }
+  } catch (error) { host.failed(new Error(translateError(error.message))); }
 }
 
 const saved = host ? null : await recall();
 if (saved) {
-  start(saved).catch((error) => { forget(); $('status').textContent = error.message; });
+  start(saved).catch((error) => { forget(); $('status').textContent = translateError(error.message); });
 }

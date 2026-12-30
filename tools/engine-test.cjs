@@ -34,7 +34,7 @@ const server = http.createServer((req, res) => {
   const shot = (name) => shots && page.screenshot({ path: `${shots}${name}.png` });
 
   /** Mounts the app as the launcher does. Returns the message of its error, if there is one. */
-  const mount = (rom) => page.evaluate(async (zip) => {
+  const mount = (rom, locale) => page.evaluate(async ([zip, locale]) => {
     const { mount } = await import('/gng/app/app.js');
     window.calls = [];
     const note = (name) => () => { window.calls.push(name); };
@@ -42,12 +42,13 @@ const server = http.createServer((req, res) => {
       game: { slug: 'ghoulsnghosts', title: 'Game' },
       storage: { namespace: 'ghoulsnghosts' },
       assets: { rom: async () => Uint8Array.from(atob(zip), (c) => c.charCodeAt(0)) },
+      locale,
       input: { suspend: note('suspend'), resume: note('resume') },
       exit: note('exit'),
     };
     try { window.handle = await mount(document.getElementById('app'), host); } catch (error) { return error.message; }
     return null;
-  }, rom);
+  }, [rom, locale]);
   const calls = () => page.evaluate(() => window.calls);
   const keptFiles = () => page.evaluate(async () => {
     let folder = await navigator.storage.getDirectory();
@@ -118,6 +119,24 @@ const server = http.createServer((req, res) => {
     await shot('engine-back');
     await press('Enter');
     assert(!await game.locator('#menu').isVisible(), 'the game goes on');
+    await page.evaluate(() => window.handle.unmount());
+
+    // In the language of the launcher, whatever the browser says.
+    assert.strictEqual(await mount(rom, 'es'), null);
+    assert.strictEqual(await game.locator('#menu-title').textContent(), 'Cargar partida');
+    assert.match(await game.locator('#note').textContent(), /^Sigue donde lo dejaste: fase 1, \d+ \S+, \d\d:\d\d\.$/);
+    await press('Enter', 'Escape');
+    for (const id of ['main', 'saves', 'picture', 'controls']) {
+      if (id !== 'main') await game.locator(`[data-page="${id}-page"]`).click();
+      for (const [size, width, height] of [['', 1200, 700], ['-small', 667, 375]]) {
+        await page.setViewportSize({ width, height });
+        const cut = await game.locator('#sheet button:visible, #sheet .value:visible').evaluateAll((all) =>
+          all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+        assert.deepStrictEqual(cut, [], `${id}: everything fits`);
+        await shot(`engine-es-${id}${size}`);
+      }
+      if (id !== 'main') await press('Escape');
+    }
     await page.evaluate(() => window.handle.unmount());
 
     // Without the app, as any other program could do it.

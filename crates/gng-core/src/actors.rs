@@ -807,7 +807,7 @@ impl Actor {
                 if let Some((x, y)) = self.pot_position() {
                     let away = if self.right { 256 } else { -256 };
                     w.spawned
-                        .push(Actor::new(Kind::Pot, x, y).moving(away, 944));
+                        .push(Actor::new(Kind::Pot, x, y).moving(away, 1024));
                 }
             }
             Kind::Magician => w.spawned.push(effect(table::MAGICIAN, 15, 15, 24)),
@@ -820,14 +820,17 @@ impl Actor {
                 let content = chest_content(self.age, w.armor, w.rules);
                 let found = match content {
                     Content::Magician => Actor::new(Kind::Magician, x, y + 2),
-                    Content::Armor(a) => Actor::new(Kind::Item(Item::Armor(a)), x, y + 12),
+                    Content::Armor(a) => {
+                        Actor::new(Kind::Item(Item::Armor(a)), x, y + 12).moving(0, 0x480)
+                    }
                     Content::Cannon => {
                         w.events.push(Event::Pickup);
                         Actor::new(Kind::Item(Item::Weapon(Weapon::Cannon)), x, y + 16)
+                            .moving(0, 0x320)
                     }
                     Content::Weapon => {
                         w.events.push(Event::Pickup);
-                        Actor::new(Kind::Item(w.draw_weapon()), x, y + 16)
+                        Actor::new(Kind::Item(w.draw_weapon()), x, y + 16).moving(0, 0x320)
                     }
                 };
                 w.spawned.push(found);
@@ -924,7 +927,15 @@ impl Actor {
                 self.frame = (self.time / 6).min(5) as u16 + u16::from(self.health == 1);
             }
             Kind::Item(item) => {
-                w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x20);
+                // Those of a chest jump out of it. Nothing moves them once they rest.
+                let gravity = if matches!(item, Item::Armor(_)) {
+                    -0x80
+                } else {
+                    -0x50
+                };
+                if self.stage == 0 && w.terrain.fly(&mut self.body, bounds(0, 0, 8, 16), gravity) {
+                    self.stage = 1;
+                }
                 let blink = (self.time / 5 % 2) as u16;
                 self.frame = match item {
                     Item::Weapon(weapon) => 5 + 2 * weapon as u16 + blink,
@@ -991,7 +1002,7 @@ impl Actor {
 
     /// Whether it goes through the graves.
     pub fn crosses(&self) -> bool {
-        !matches!(self.kind, Kind::Pot | Kind::Item(_) | Kind::Vomit)
+        !matches!(self.kind, Kind::Vomit)
     }
 
     /// A reaper. One of its pictures in the ground is higher than the others.
@@ -1447,7 +1458,8 @@ impl Actor {
 
     fn pot(&mut self, w: &mut World) {
         if self.stage == 0 {
-            if w.terrain.fly(&mut self.body, bounds(0, 0, 6, 8), -0x50) {
+            self.body.vy = self.body.vy.max(0x50 - 1024);
+            if w.terrain.fly(&mut self.body, bounds(0, 0, 8, 18), -0x50) {
                 self.body.vx = 0;
                 self.enter(1);
             }
@@ -1461,7 +1473,10 @@ impl Actor {
                     Item::Statue
                 };
                 let (x, y) = self.body.px();
-                w.spawned.push(Actor::new(Kind::Item(item), x, y));
+                // It stays where the pot was.
+                let mut item = Actor::new(Kind::Item(item), x, y);
+                item.stage = 1;
+                w.spawned.push(item);
             }
         }
     }

@@ -2,15 +2,16 @@
 // finger: every option is a real control of the page, and moving around only moves the focus.
 
 import { leftByPlayer } from './fullscreen.js';
+import { t } from './i18n.js';
 import { AUTO } from './saves.js';
 import { SLOTS, card, continueButton, nearest } from './slots.js';
 import { DEFAULT_KEYS, exchangeKey, keep, settings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
-const ACTIONS = { up: 'Up', down: 'Down', left: 'Left', right: 'Right', fire: 'Throw', jump: 'Jump', start: 'Start' };
+const ACTIONS = { up: t('Up'), down: t('Down'), left: t('Left'), right: t('Right'), fire: t('Throw'), jump: t('Jump'), start: t('Start') };
 const KEY_NAMES = {
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-  ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift',
+  ControlLeft: t('Left Ctrl'), ControlRight: t('Right Ctrl'), ShiftLeft: t('Left Shift'), ShiftRight: t('Right Shift'), Space: t('Space'),
 };
 const keyName = (code) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 /** Options of the picture, with the names that they have in the settings. */
@@ -97,18 +98,18 @@ export function createMenu(game) {
 
   function useSlot(what, slot) {
     const kept = game.saves.look(slot);
-    const save = () => openSlots(slot, game.saves.save(slot) ? `Saved in slot ${slot}.` : 'There is no game to save now.');
+    const save = () => openSlots(slot, game.saves.save(slot) ? t('Saved in slot {slot}.', { slot }) : t('There is no game to save now.'));
     if (what === 'load' || what === 'continue') {
       if (game.saves.load(what === 'load' ? slot : AUTO)) close();
-      else say('This game cannot be loaded.');
+      else say(t('This game cannot be loaded.'));
     } else if (what === 'delete') {
       if (!kept) return;
-      ask(slot, `Delete slot ${slot}?`, 'Delete', 'This cannot be undone.', () => {
+      ask(slot, t('Delete slot {slot}?', { slot }), t('Delete'), t('This cannot be undone.'), () => {
         game.saves.remove(slot);
-        openSlots(slot, 'Deleted.');
+        openSlots(slot, t('Deleted.'));
       });
     } else if (kept) {
-      ask(slot, `Save in slot ${slot}?`, 'Save', `The game of stage ${kept.stage} that is there is lost.`, save);
+      ask(slot, t('Save in slot {slot}?', { slot }), t('Save'), t('The game of stage {stage} that is there is lost.', kept), save);
     } else save();
   }
 
@@ -123,7 +124,7 @@ export function createMenu(game) {
         const button = document.createElement('button');
         const asked = waiting?.action === action && waiting.place === place;
         button.textContent = asked ? '…' : keyName(code);
-        button.ariaLabel = `${name}: ${asked ? 'press a key' : keyName(code)}`;
+        button.ariaLabel = `${name}: ${asked ? t('press a key') : keyName(code)}`;
         button.addEventListener('click', () => { waiting = { action, place }; showKeys(); showNote(); });
         button.dataset.key = `${action} ${place}`;
         row.append(button);
@@ -137,23 +138,23 @@ export function createMenu(game) {
 
   function showNote() {
     const here = document.activeElement?.closest('[data-note]')?.dataset.note;
-    const ofPage = waiting ? 'Press the new key.'
-      : openedPage().id === 'controls-page' ? 'Gamepad: A jumps, X or B throws, Start opens this menu.' : '';
+    const ofPage = waiting ? t('Press the new key.')
+      : openedPage().id === 'controls-page' ? t('Gamepad: A jumps, X or B throws, Start opens this menu.') : '';
     $('note').textContent = message || (here ?? ofPage);
     showHints();
   }
 
   function showHints() {
-    const [accept_, back_, bar_, remove_] = { keys: ['Enter', 'Esc', 'C', 'Del'], pad: ['A', 'B', 'X', 'Y'], hand: ['', '', '', ''] }[used];
+    const [accept_, back_, bar_, remove_] = { keys: ['Enter', 'Esc', 'C', t('Del')], pad: ['A', 'B', 'X', 'Y'], hand: ['', '', '', ''] }[used];
     const hints = [];
     const main = openedPage().id === 'main-page';
-    if (waiting) hints.push([back_, 'Cancel', back]);
+    if (waiting) hints.push([back_, t('Cancel'), back]);
     else {
       const changes = document.activeElement?.matches('select, .keys button');
-      if (used !== 'hand') hints.push([accept_, changes ? 'Change' : 'Choose', accept]);
-      hints.push([back_, main ? 'Play' : offered && openedPage().id === 'saves-page' ? 'Title screen' : 'Back', back]);
-      if (slotHere() && used !== 'hand' && !document.activeElement.closest('.empty')) hints.push([remove_, 'Delete', () => useSlot('delete', slotHere())]);
-      if (openedPage().id === 'picture-page' && !isBar()) hints.push([bar_, 'See the picture', changeBar]);
+      if (used !== 'hand') hints.push([accept_, changes ? t('Change') : t('Choose'), accept]);
+      hints.push([back_, main ? t('Play') : offered && openedPage().id === 'saves-page' ? t('Title screen') : t('Back'), back]);
+      if (slotHere() && used !== 'hand' && !document.activeElement.closest('.empty')) hints.push([remove_, t('Delete'), () => useSlot('delete', slotHere())]);
+      if (openedPage().id === 'picture-page' && !isBar()) hints.push([bar_, t('See the picture'), changeBar]);
     }
     $('hints').replaceChildren(...hints.map(([key, what, action]) => {
       const button = document.createElement('button');
@@ -175,7 +176,7 @@ export function createMenu(game) {
     message = '';
     root.classList.remove('bar');
     for (const page of menu.querySelectorAll('.page')) page.hidden = page.id !== id;
-    $('menu-title').textContent = offered && id === 'saves-page' ? 'Load game' : $(id).dataset.title;
+    $('menu-title').textContent = offered && id === 'saves-page' ? t('Load game') : $(id).dataset.title;
     if (id === 'controls-page') showKeys();
     if (id === 'saves-page') {
       showSlots();

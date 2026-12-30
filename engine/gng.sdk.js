@@ -15,7 +15,9 @@ import { EnginePlayBase, EngineSDKBase } from './engine-specs.js';
 const ID = 'gng';
 
 const SPEC = {
-  config: {},
+  config: {
+    language: { enum: ['en', 'es'], description: 'Of the menu. Without it, the one of the browser', live: false },
+  },
   options: {},
   assets: { rom: { allowedTypes: ['.zip'], description: 'The ZIP file of the ghouls ROM set', live: false } },
   storage: { namespace: { default: 'default', description: 'Folder of the saved games, inside of gng/', live: false } },
@@ -57,7 +59,7 @@ export class GngPlay extends EnginePlayBase {
   async open() {
     if (!this.#target) throw new Error('gng: mount() it before start()');
     await this.close();
-    const [{ rom }, { namespace }] = [await this.assets(), await this.storage()];
+    const [{ rom }, { namespace }, { language }] = [await this.assets(), await this.storage(), await this.config()];
     if (!/^[\w+-][\w.+-]*$/.test(namespace.value)) throw new Error(`gng: "${namespace.value}" is not a name for a folder`);
     // An error in the ROM is known before anything is shown.
     const [bytes, page] = await Promise.all([readRom(rom.value), readPage()]);
@@ -71,6 +73,7 @@ export class GngPlay extends EnginePlayBase {
       this.#page = await new Promise((ready, failed) => {
         frame.gngHost = {
           folder: `${ID}/${namespace.value}`,
+          language: language.value,
           rom: () => bytes,
           ready,
           failed,

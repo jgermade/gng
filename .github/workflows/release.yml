@@ -56,13 +56,21 @@ jobs:
         with:
           name: gng-web
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: gng-engine
+          path: engine/gng
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           (cd dist && zip -r "../gng-web-$TAG.zip" .)
-          gh release create "$TAG" "gng-web-$TAG.zip" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          # The engine for launchers, which ask for it by this name.
+          sed -i "s/0\.0\.0-dev/${TAG#v}/" engine/gng/gng.sdk.js
+          grep -q "version = '${TAG#v}'" engine/gng/gng.sdk.js
+          tar -czf gng.tar.gz -C engine gng
+          gh release create "$TAG" "gng-web-$TAG.zip" gng.tar.gz --target "$GITHUB_SHA" --title "$TAG" --generate-notes
 
   pages:
     needs: release

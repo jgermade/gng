@@ -1,11 +1,13 @@
 import { loadEngine } from './engine.js';
 import { createAudio } from './audio.js';
 import { followOrientation } from './fullscreen.js';
+import { host } from './host.js';
 import { createInput } from './input.js';
 import { createMenu } from './menu.js';
 import { createPicture } from './picture.js';
 import { keepRanking, keptRanking, settings } from './settings.js';
 import { AUTO, leaveSlot, load, look, remove, save } from './saves.js';
+import { storage } from './storage.js';
 import { createTouchEditor } from './touch-editor.js';
 import { forget, recall, remember } from './store.js';
 
@@ -57,6 +59,8 @@ const menu = createMenu({
   setVolume(percent) { audio?.setVolume(percent); },
   chooseRom() { $('rom').click(); },
   async forgetRom() { await forget(); location.reload(); },
+  // The game was saved when the menu was opened.
+  leave: host && (() => storage.written().then(host.leave)),
 });
 
 followOrientation(() => game !== null);
@@ -163,7 +167,20 @@ addEventListener('drop', (e) => {
   if (!game) pick(e.dataTransfer.files[0]);
 });
 
-const saved = await recall();
+if (host) {
+  try {
+    await start(await host.rom());
+    host.ready({
+      pause: menu.open,
+      resume: menu.close,
+      isPaused: () => paused,
+      /** Keeps the game before the page is taken away. */
+      async end() { saveAlone(); await storage.written(); },
+    });
+  } catch (error) { host.failed(error); }
+}
+
+const saved = host ? null : await recall();
 if (saved) {
   start(saved).catch((error) => { forget(); $('status').textContent = error.message; });
 }

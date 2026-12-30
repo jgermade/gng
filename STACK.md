@@ -18,6 +18,7 @@ without bundler or npm dependencies.
 | `crates/gng-audio` | Music sequencer and YM2151 synthesizer |
 | `crates/gng-web` | C-ABI exports for JavaScript. Only crate that knows about the browser |
 | `web/` | Page, input, ROM storage and audio thread |
+| `engine/` | The page as an engine for launchers: contract, app, and a copy of `engine-specs.js` |
 | `tools/` | Build script, browser test and number of the next version |
 | `.github/workflows/` | `build.yml` and `release.yml`, see Releases |
 
@@ -52,7 +53,15 @@ tools/build.sh
 GNG_ROM=/path/to/set.zip node tools/browser-test.cjs
 ```
 
-The browser test needs Playwright with Chromium.
+```bash
+tools/build-engine.sh
+```
+
+```bash
+GNG_ROM=/path/to/set.zip node tools/engine-test.cjs
+```
+
+The browser tests need Playwright with Chromium.
 
 ## Development tools
 
@@ -66,7 +75,8 @@ The browser test needs Playwright with Chromium.
 - `build.yml` runs for every commit to `main`: format, lints, tests, build and browser test. It keeps `dist/` as an
   artifact. **There is no ROM set there, so the tests that need it are skipped**: run them before merging.
 - `release.yml` is run by hand, from `main`, and asks which part of the version to increase. It runs `build.yml`, creates
-  the tag and the release with the build as a ZIP, and publishes it in GitHub Pages.
+  the tag and the release with the build as a ZIP and the engine for launchers as `gng.tar.gz`, and publishes it in
+  GitHub Pages.
 - The tags are the versions. The `version` of `Cargo.toml` is not used.
 - Pages must be set once to be published from GitHub Actions (Settings, Pages, Source).
 
@@ -78,7 +88,8 @@ The browser test needs Playwright with Chromium.
   IndexedDB where a page cannot write files.
 - Do not copy code from emulators or disassembled code from the ROM. Observe, describe, and
   write new code.
-- Allowed dependency: `miniz_oxide`. Ask before adding any other.
+- Allowed dependencies: `miniz_oxide`, and `engine/engine-specs.js`, a copy of `@wasm-gaming/engine-specs` that only
+  `engine/` uses. Ask before adding any other.
 - `unsafe` only in `gng-web`, for the exports.
 
 ## Git

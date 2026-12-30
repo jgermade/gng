@@ -1,6 +1,8 @@
 // Saved games: one that is kept by itself, and the slots of the player. They are short, so they
 // go where the page can write at once, even while it is being closed.
 
+import { storage } from './storage.js';
+
 const NAME = 'gng-saves';
 /** The last game, which is saved by itself, apart from the slots. */
 export const AUTO = 'auto';
@@ -10,11 +12,11 @@ const PICTURE = 'gng-picture-';
 let current = null;
 
 function read() {
-  try { return JSON.parse(localStorage.getItem(NAME)) ?? {}; } catch { return {}; }
+  try { return JSON.parse(storage.getItem(NAME)) ?? {}; } catch { return {}; }
 }
 
 function write(saves) {
-  try { localStorage.setItem(NAME, JSON.stringify(saves)); return true; } catch { return false; }
+  try { storage.setItem(NAME, JSON.stringify(saves)); return true; } catch { return false; }
 }
 
 const pack = (bytes) => btoa(bytes.reduce((text, byte) => text + String.fromCharCode(byte), ''));
@@ -30,7 +32,7 @@ export function save(game, slot, picture = '') {
   if (!write({ ...read(), [slot]: kept })) return false;
   current = Number(slot);
   // The game counts more than its picture.
-  try { localStorage.setItem(PICTURE + slot, picture); } catch { localStorage.removeItem(PICTURE + slot); }
+  try { storage.setItem(PICTURE + slot, picture); } catch { storage.removeItem(PICTURE + slot); }
   return true;
 }
 
@@ -41,12 +43,12 @@ export function leaveSlot() { current = null; }
  * game has the `slot` that it comes from, if there is one. */
 export function look(slot) {
   const { game, ...kept } = read()[slot] ?? {};
-  return game ? { ...kept, picture: localStorage.getItem(PICTURE + slot) } : null;
+  return game ? { ...kept, picture: storage.getItem(PICTURE + slot) } : null;
 }
 
 export function remove(slot) {
   const { [slot]: gone, ...others } = read();
-  if (gone && write(others)) localStorage.removeItem(PICTURE + slot);
+  if (gone && write(others)) storage.removeItem(PICTURE + slot);
   if (current === Number(slot)) current = null;
 }
 

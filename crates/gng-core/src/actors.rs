@@ -5,6 +5,7 @@ use crate::{
     game::Event,
     physics::{bounds, overlap, Body, Terrain},
     player::{Armor, Weapon},
+    pots::{Pots, Prize},
     px,
     rank::{changed, Grade},
     sine,
@@ -117,8 +118,8 @@ const WALKER: Bounds = bounds(0, 0, 6, 15);
 pub enum Item {
     Weapon(Weapon),
     Armor(Armor),
-    /// A figure of Arthur, worth points.
-    Statue,
+    /// What was in a pot, if it is not a weapon.
+    Prize(Prize),
 }
 
 /// How a ninja crosses the screen.
@@ -169,8 +170,10 @@ pub enum Kind {
     Crumb {
         dust: bool,
     },
-    /// Carried by some reapers.
+    /// Carried by some enemies.
     Pot,
+    /// What a prize gave, written where it was.
+    Sum,
     /// Comes out of a chest to turn Arthur into a duck.
     Magician,
     /// A ring of stars.
@@ -242,9 +245,7 @@ pub enum Kind {
     Column {
         look: u16,
     },
-    Bat {
-        pot: bool,
-    },
+    Bat,
     Plant,
     Eye,
     /// A ball of fire that shoots a jet, up from the lava or down from the burning ceiling.
@@ -268,7 +269,6 @@ pub enum Kind {
     },
     KnightSword,
     Gremlin {
-        pot: bool,
         /// Those of the fifth stage are gray and carry stones.
         gray: bool,
     },
@@ -369,7 +369,8 @@ pub struct Actor {
     pub right: bool,
     pub health: u8,
     /// Whether a reaper carries a pot.
-    pot: bool,
+    /// What is in the pot that it carries, or in the pot itself.
+    pub pot: Option<Prize>,
     /// Last segment of a tentacle that was hit.
     part: usize,
     /// When a fog begins to throw rays, and 0 if it does not.
@@ -403,13 +404,17 @@ pub struct World<'a> {
     /// Chests seen since the beginning of this half of the stage.
     pub chests: &'a mut u32,
     pub rules: ChestRules,
+    pub pots: &'a mut Pots,
+    /// The current level.
+    pub level: usize,
     /// How hard the enemies are.
     pub grade: Grade<'a>,
 }
 
 impl World<'_> {
     fn draw_weapon(&mut self) -> Item {
-        Item::Weapon(self.drops[self.rng.below(16) as usize])
+        let place = self.rng.below(16) as usize;
+        Item::Weapon(self.pots.draw(&self.drops, place))
     }
 }
 
@@ -549,7 +554,7 @@ impl Actor {
             frame,
             right: false,
             health,
-            pot: false,
+            pot: None,
             part: 0,
             rays: 0,
             trail: Vec::new(),
@@ -737,10 +742,15 @@ impl Actor {
         }
     }
 
+    /// Whether touching it kills, with any armor.
+    pub fn crushes(&self) -> bool {
+        matches!(self.kind, Kind::Hand { .. })
+    }
+
     pub fn score(&self) -> u32 {
         match self.kind {
-            Kind::Reaper { .. } | Kind::Lurker { .. } | Kind::Vulture => 100,
-            Kind::Ninja(_) | Kind::Fire | Kind::Magician | Kind::Tentacle(_) => 200,
+            Kind::Reaper { .. } | Kind::Lurker { .. } | Kind::Fire => 100,
+            Kind::Ninja(_) | Kind::Vulture | Kind::Magician | Kind::Tentacle(_) => 200,
             Kind::Pigman => 500,
             _ => second::score(self.kind)
                 .max(third::score(self.kind))
@@ -807,7 +817,7 @@ impl Actor {
                 if let Some((x, y)) = self.pot_position() {
                     let away = if self.right { 256 } else { -256 };
                     w.spawned
-                        .push(Actor::new(Kind::Pot, x, y).moving(away, 1024));
+                        .push(self.with_same_pot(Kind::Pot, x, y).moving(away, 1024));
                 }
             }
             Kind::Magician => w.spawned.push(effect(table::MAGICIAN, 15, 15, 24)),
@@ -845,11 +855,8 @@ impl Actor {
                 if let Some((table, first, last, ticks)) = death {
                     w.spawned.push(effect(table, first, last, ticks));
                 }
-                if matches!(
-                    self.kind,
-                    Kind::Bat { pot: true } | Kind::Gremlin { pot: true, .. }
-                ) {
-                    w.spawned.push(Actor::new(Kind::Pot, x, y - 12));
+                if let Some((x, y)) = self.pot_position() {
+                    w.spawned.push(self.with_same_pot(Kind::Pot, x, y));
                 }
             }
         }
@@ -918,6 +925,11 @@ impl Actor {
                 self.body.advance();
             }
             Kind::Pot => self.pot(w),
+            Kind::Sum => {
+                let look = self.pot.map_or(0, Prize::sum);
+                self.frame = look + (self.time / 5 % 2) as u16;
+                self.remove |= self.time > 120;
+            }
             Kind::Magician => self.magician(w),
             Kind::Spell => {
                 self.body.advance();
@@ -939,7 +951,7 @@ impl Actor {
                 let blink = (self.time / 5 % 2) as u16;
                 self.frame = match item {
                     Item::Weapon(weapon) => 5 + 2 * weapon as u16 + blink,
-                    Item::Statue => 19 + blink,
+                    Item::Prize(prize) => prize.look(w.level) + blink,
                     Item::Armor(_) => 0,
                 };
                 self.remove |= self.time > 900;
@@ -1021,7 +1033,7 @@ impl Actor {
                     w.events.push(Event::ReaperRise);
                 }
                 if self.time == 1 {
-                    self.pot = w.rng.below(4) == 0;
+                    self.pot = w.pots.next();
                 }
                 self.right = dx > 0;
                 match at_time(rise(stone), self.time) {
@@ -1069,7 +1081,7 @@ impl Actor {
             return;
         }
         if time == 1 {
-            self.pot = w.rng.below(4) == 0;
+            self.pot = w.pots.next();
             // Half of them peek only once.
             self.part = w.rng.below(2) as usize;
         }
@@ -1467,14 +1479,13 @@ impl Actor {
             self.frame = (self.time / 4) as u16;
             if self.frame > 4 {
                 self.remove = true;
-                let item = if w.rng.below(8) == 0 {
-                    w.draw_weapon()
-                } else {
-                    Item::Statue
+                let item = match self.pot {
+                    Some(prize) if prize != Prize::Weapon => Item::Prize(prize),
+                    _ => w.draw_weapon(),
                 };
                 let (x, y) = self.body.px();
                 // It stays where the pot was.
-                let mut item = Actor::new(Kind::Item(item), x, y);
+                let mut item = self.with_same_pot(Kind::Item(item), x, y);
                 item.stage = 1;
                 w.spawned.push(item);
             }
@@ -1516,11 +1527,35 @@ impl Actor {
         }
     }
 
-    /// Where a reaper carries its pot: behind it.
+    /// Where an enemy carries its pot.
     fn pot_position(&self) -> Option<(i32, i32)> {
+        self.pot?;
         let (x, y) = self.body.px();
-        let out = self.stage != 0 || self.time > 52;
-        (self.pot && out).then_some((x - 6 * self.side(), y + 10))
+        match self.kind {
+            // Behind it, once it is out of the ground.
+            Kind::Reaper { .. } | Kind::Lurker { .. } => {
+                let out = self.stage != 0 || self.time > 52;
+                out.then_some((x - 6 * self.side(), y + 10))
+            }
+            Kind::Bat => Some((x, y - 12)),
+            Kind::Gremlin { .. } => Some((x, y + 24)),
+            Kind::Insect => Some((x + 12 * self.side(), y - 16)),
+            _ => None,
+        }
+    }
+
+    /// What the prize of this one gave, written.
+    pub(crate) fn sum_of_prize(&self, x: i32, y: i32) -> Actor {
+        let mut sum = self.with_same_pot(Kind::Sum, x, y);
+        sum.frame = self.pot.map_or(0, Prize::sum);
+        sum
+    }
+
+    /// What follows from the pot of this one.
+    pub(crate) fn with_same_pot(&self, kind: Kind, x: i32, y: i32) -> Actor {
+        let mut other = Actor::new(kind, x, y);
+        other.pot = self.pot;
+        other
     }
 
     /// Pictures besides the main one.
@@ -1586,7 +1621,7 @@ impl Actor {
             Kind::Chest => table::CHEST,
             Kind::Item(Item::Armor(Armor::Gold)) => table::GOLD_ARMOR,
             Kind::Item(Item::Armor(_)) => table::STEEL_ARMOR,
-            Kind::Item(_) | Kind::Pot => table::ITEMS,
+            Kind::Item(_) | Kind::Pot | Kind::Sum => table::ITEMS,
             Kind::Magician => table::MAGICIAN,
             // Drawn by `extra_sprites`.
             Kind::Spell | Kind::Tentacle(_) => return None,

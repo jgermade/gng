@@ -124,6 +124,11 @@ pub fn skull(y: i32, right: bool) -> i32 {
     }
 }
 
+/// Insects cross the half way of the first part.
+pub fn has_insects(x: i32, y: i32) -> bool {
+    (380..880).contains(&x) && (510..700).contains(&y)
+}
+
 /// Imps fly in the last rooms, before the boss.
 pub fn has_imps(x: i32, y: i32) -> bool {
     (2600..3000).contains(&x) && y > 1480

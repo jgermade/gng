@@ -56,7 +56,7 @@ const SHAPES: u32 = 0xEF30;
 const FIGURE_SHAPES: u32 = 0x6_844C;
 
 const CONTACT_BOXES: u32 = 0x1_4BA2;
-const WEAPON_DROPS: u32 = 0x4_A2E2;
+const STAGE_DROPS: u32 = 0x4_A06C;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactBoxes {
@@ -100,9 +100,10 @@ impl Rom {
         }
     }
 
-    /// Weapons that can be found in stage 1 when carrying `current`, all with the same chance.
-    pub fn weapon_drops(&self, current: u32) -> [u8; 16] {
-        let list = WEAPON_DROPS + u32::from(self.u16(WEAPON_DROPS + 2 * current));
+    /// Weapons that can be found in a level when carrying `current`, all with the same chance.
+    pub fn weapon_drops(&self, level: u32, current: u32) -> [u8; 16] {
+        let stage = STAGE_DROPS + u32::from(self.u16(STAGE_DROPS + 2 * level));
+        let list = stage + u32::from(self.u16(stage + 2 * current));
         std::array::from_fn(|i| self.u8(list + i as u32))
     }
 

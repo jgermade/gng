@@ -24,10 +24,10 @@ const BLINKS: u32 = 86;
 /// Addresses of the lists of buttons.
 const BUTTONS: u32 = 0x82C2;
 const GAMES: [Demo; 4] = [
-    Demo::new(0, 0, 192, 87, 490),
-    Demo::new(0, 1, 2944, 91, 1103),
-    Demo::new(1, 0, 192, 91, 102_338),
-    Demo::new(3, 0, 192, 87, 100),
+    Demo::new(0, 0, 192, 87, 8),
+    Demo::new(0, 1, 2944, 91, 2),
+    Demo::new(1, 0, 192, 91, 5663),
+    Demo::new(3, 0, 192, 87, 168),
 ];
 pub const COUNT: usize = GAMES.len();
 

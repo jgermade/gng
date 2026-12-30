@@ -177,6 +177,10 @@ impl Shot {
         }
     }
 
+    pub fn is_cannon(&self) -> bool {
+        self.weapon == Weapon::Cannon
+    }
+
     pub fn power(&self) -> u8 {
         match self.weapon {
             Weapon::Sword => 2,

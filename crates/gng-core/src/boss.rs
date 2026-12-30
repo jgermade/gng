@@ -76,6 +76,16 @@ impl Boss {
         }
     }
 
+    /// How much something of this power hurts it.
+    pub fn hurt_by(&self, power: u8, cannon: bool) -> u8 {
+        match self {
+            // Each part that is hit takes one away, and only the cannon hits two at once.
+            Self::Fly(_) if cannon => power.min(2),
+            Self::Fly(_) => power.min(1),
+            _ => power,
+        }
+    }
+
     /// Checks a weapon against the boss: `None` if it misses, else whether it did damage.
     pub fn struck(&mut self, at: (i32, i32), shot: Bounds, power: u8) -> Option<bool> {
         match self {
@@ -124,5 +134,18 @@ impl Boss {
             Self::Fly(b) => b.sprites(out),
             Self::Lucifer(b) => b.sprites(out),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fly_does_not_fear_the_sword_more() {
+        let fly = Boss::Fly(Fly::new());
+        assert_eq!([1, 2].map(|power| fly.hurt_by(power, false)), [1, 1]);
+        assert_eq!([1, 2, 3].map(|power| fly.hurt_by(power, true)), [1, 2, 2]);
+        assert_eq!(Boss::Lion(Lion::new()).hurt_by(2, false), 2);
     }
 }

@@ -21,6 +21,8 @@ pub struct Block {
     pub platform: bool,
     /// Enemies go through it.
     pub only_arthur: bool,
+    /// Things land on it, but who walks goes through it.
+    pub crossed: bool,
     /// How much its top rises from the left end to the right one. `top` is its middle.
     pub rise: i32,
     /// Speed that it gives to who stands on it.
@@ -275,6 +277,7 @@ pub(crate) mod tests {
             top: 50,
             platform: true,
             only_arthur: false,
+            crossed: false,
             rise: 8,
             carry: 0,
         };
@@ -291,6 +294,7 @@ pub(crate) mod tests {
             top: 50,
             platform: false,
             only_arthur: false,
+            crossed: false,
             rise: 0,
             carry: 0,
         }];

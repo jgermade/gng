@@ -63,7 +63,9 @@ export const SPANISH = {
   'Shows more of the stage at the sides, as much as the window has. Enemies come from further away.':
     'Muestra más fase a los lados, hasta llenar la ventana. Los enemigos vienen de más lejos.',
   'Soft edges': 'Bordes suaves',
-  'Rounds the steps of each outline, without blurring it.': 'Redondea los escalones de cada contorno, sin desenfocarlo.',
+  'Rounds the steps of each outline, without blurring it. Bright does not darken it.':
+    'Redondea los escalones de cada contorno, sin desenfocarlo. Luminosos no lo oscurece.',
+  Bright: 'Luminosos',
   Pixels: 'Píxeles', Sharp: 'Nítidos', Soft: 'Suaves',
   'How the pixels grow to fill the window.': 'Cómo crecen los píxeles para llenar la ventana.',
   'Full screen': 'Pantalla completa',

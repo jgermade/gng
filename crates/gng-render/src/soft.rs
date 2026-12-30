@@ -5,6 +5,18 @@
 //!
 //! A pixel is a color and, in its high byte, its element. Zero is empty.
 
+/// What is done with the outlines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Edges {
+    /// As they are.
+    #[default]
+    Hard,
+    Soft,
+    /// Soft, but mixing the light of the colors and not their numbers. Mixed numbers give tones
+    /// that are too dark, which is seen around everything bright.
+    Bright,
+}
+
 /// The corners of a pixel become those of its neighbors where they make a diagonal (Scale3x).
 /// `n` is the neighborhood, row by row. A corner is only one if the pixel of the diagonal is
 /// another one, so that crossings stay square.
@@ -199,7 +211,23 @@ impl Plane<'_> {
 
 impl Softener {
     /// Puts the layers together, the last one in front.
-    pub fn compose(&mut self, layers: &[Vec<u32>], width: usize, out: &mut [u8]) {
+    pub fn compose(&mut self, layers: &[Vec<u32>], width: usize, bright: bool, out: &mut [u8]) {
+        // Each one with its own code: this is done for every pixel of every outline.
+        if bright {
+            self.mix(layers, width, out, blend_light, average_light);
+        } else {
+            self.mix(layers, width, out, blend, average);
+        }
+    }
+
+    fn mix(
+        &mut self,
+        layers: &[Vec<u32>],
+        width: usize,
+        out: &mut [u8],
+        blend: impl Fn(u32, u32) -> u32,
+        average: impl Fn(&[u32; 9]) -> [u8; 4],
+    ) {
         let planes: Vec<_> = layers
             .iter()
             .filter(|l| l.iter().any(|p| *p != 0))
@@ -265,6 +293,33 @@ fn blend(over: u32, below: u32) -> u32 {
     })
 }
 
+/// The light of a color is near the square of its number.
+fn root(light: u32) -> u32 {
+    (light as f32).sqrt() as u32
+}
+
+/// As `blend`, with the light.
+fn blend_light(over: u32, below: u32) -> u32 {
+    let part = over >> 24;
+    [16, 8, 0].into_iter().fold(0, |color, shift| {
+        let (a, b) = (over >> shift & 0xFF, below >> shift & 0xFF);
+        color | root((a * a * part + b * b * (255 - part)) / 255) << shift
+    })
+}
+
+/// As `average`, with the light.
+fn average_light(parts: &[u32; 9]) -> [u8; 4] {
+    if parts.iter().all(|p| *p == parts[0]) {
+        let [_, r, g, b] = parts[0].to_be_bytes();
+        return [r, g, b, 0xFF];
+    }
+    let [red, green, blue] = [16, 8, 0].map(|shift| {
+        let light = |p: &u32| (p >> shift & 0xFF).pow(2);
+        root(parts.iter().map(light).sum::<u32>() / 9) as u8
+    });
+    [red, green, blue, 0xFF]
+}
+
 fn average(parts: &[u32; 9]) -> [u8; 4] {
     // Two channels at once: the sum of nine needs twelve bits.
     let (red_blue, green) = parts.iter().fold((0, 0), |(rb, g), p| {
@@ -282,6 +337,10 @@ mod tests {
 
     /// Red channel of a picture of one layer.
     fn soft(rows: &[&str]) -> Vec<Vec<u8>> {
+        draw(rows, false)
+    }
+
+    fn draw(rows: &[&str], bright: bool) -> Vec<Vec<u8>> {
         let pixels = |c| match c {
             '#' => INK,
             // Another color of the same element, and the same color of another one.
@@ -291,7 +350,7 @@ mod tests {
         };
         let layer: Vec<u32> = rows.iter().flat_map(|r| r.chars().map(pixels)).collect();
         let mut out = vec![0; layer.len() * 4];
-        Softener::default().compose(&[layer], rows[0].len(), &mut out);
+        Softener::default().compose(&[layer], rows[0].len(), bright, &mut out);
         let reds: Vec<_> = out.iter().step_by(4).copied().collect();
         reds.chunks(rows[0].len()).map(<[u8]>::to_vec).collect()
     }
@@ -309,6 +368,28 @@ mod tests {
         let out = soft(&["#....", "##...", "###..", "####.", "#####"]);
         assert_eq!((out[3][0], out[0][4]), (255, 0));
         assert!((1..255).contains(&out[2][3]), "{out:?}");
+    }
+
+    #[test]
+    fn bright_edges_only_change_the_half_tones() {
+        let rows = [
+            "............",
+            "........####",
+            "....##oo####",
+            "############",
+            "##..########",
+        ];
+        let (dark, light) = (draw(&rows, false), draw(&rows, true));
+        let mut brighter = 0;
+        for (dark, light) in dark.iter().flatten().zip(light.iter().flatten()) {
+            if matches!(dark, 0 | 100 | 255) {
+                assert_eq!(dark, light);
+            } else {
+                assert!(light > dark, "{light} instead of {dark}");
+                brighter += 1;
+            }
+        }
+        assert!(brighter > 5);
     }
 
     #[test]

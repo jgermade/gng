@@ -1285,6 +1285,7 @@ impl Game {
                     top: y + 5,
                     platform: false,
                     only_arthur: false,
+                    crossed: true,
                     rise: 0,
                     carry: 0,
                 }),
@@ -1295,6 +1296,7 @@ impl Game {
                     top: y + 13,
                     platform: false,
                     only_arthur: true,
+                    crossed: false,
                     rise: 0,
                     carry: 0,
                 }),
@@ -1312,6 +1314,7 @@ impl Game {
                     top: y + 2,
                     platform: true,
                     only_arthur: false,
+                    crossed: false,
                     rise: 0,
                     carry: 0,
                 }),
@@ -1401,7 +1404,10 @@ impl Game {
         };
         let (was_grounded, was_alive) = (self.player.grounded(), self.player.alive());
         // He moves his arm in vain when too many weapons are in flight.
-        let flying = self.shots.iter().filter(|s| s.counts()).count();
+        // Those that only a wide screen shows do not count, or he would throw less with it.
+        let near = self.camera.0 - 32..=self.camera.0 + SCREEN_W + 16;
+        let counts = |s: &&Shot| s.counts() && near.contains(&s.body.px().0);
+        let flying = self.shots.iter().filter(counts).count();
         let can_throw = flying < Shot::limit(self.player.weapon);
         let throw = self.player.step(&self.rom, &terrain, input, pressed);
         if let Some(throw) = throw.filter(|_| can_throw) {
@@ -1744,7 +1750,11 @@ impl Game {
             let from = x + side;
             let ground = terrain.surface(from, y, 80, 100).filter(|_| from > 16);
             if let Some(ground) = ground {
-                let mut reaper = Actor::new(Kind::Reaper { stone: false }, from, ground + 18);
+                let mut reaper = Actor::new(
+                    Kind::Reaper { stone: false },
+                    from,
+                    ground + stage::REAPER_STANDS,
+                );
                 reaper.stage = u8::from(walks);
                 born.push(reaper);
             }
@@ -1971,10 +1981,15 @@ impl Game {
             .filter(|b| !b.only_arthur)
             .copied()
             .collect();
+        let uncrossed: Vec<_> = blocks.iter().filter(|b| !b.crossed).copied().collect();
         let rules = self.chest_rules();
         let terrain = Terrain {
             level: &self.level,
             blocks: &blocks,
+        };
+        let open = Terrain {
+            level: &self.level,
+            blocks: &uncrossed,
         };
         let view = self.edges();
         let mut world = World {
@@ -1993,8 +2008,10 @@ impl Game {
             grade: Grade::new(&self.rom, self.rank),
         };
         for (a, _) in &mut self.actors {
+            world.terrain = if a.crosses() { &open } else { &terrain };
             a.step(&mut world);
         }
+        world.terrain = &terrain;
         if let Some(boss) = &mut self.boss {
             if let Boss::Shell(shell) = boss {
                 let louse = |a: &&(Actor, Option<usize>)| a.0.kind == Kind::Louse;

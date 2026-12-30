@@ -3,6 +3,8 @@
 import { settings } from './settings.js';
 
 const BUTTONS = { right: 1, left: 2, down: 4, up: 8, fire: 16, jump: 32, start: 64 };
+/** Those that do something when they are pressed, and not while they are held. */
+const PRESSES = BUTTONS.fire | BUTTONS.jump | BUTTONS.start;
 // Center of the touch pad without direction, in parts of its width, and how much of a movement
 // must go to a side to count: with a half, diagonals are 30 degrees wide.
 const DEAD_ZONE = 0.1;
@@ -22,6 +24,9 @@ export function createInput(touchPanel) {
   const touches = new Map();
   // A quick tap between two frames must still count as a press.
   let tapped = 0;
+  // What the game was given in the last frame, and what the gamepad held then.
+  let given = 0;
+  let padded = 0;
   // What a gamepad held when the menu closed, until it is released.
   let stale = 0;
 
@@ -110,10 +115,16 @@ export function createInput(touchPanel) {
     read() {
       const pad = gamepad();
       stale &= pad;
+      tapped |= pad & ~stale & ~padded;
+      padded = pad;
       let mask = tapped | (pad & ~stale);
-      tapped = 0;
       for (const name of [...keys.values(), ...touched()]) mask |= BUTTONS[name] ?? 0;
-      return mask;
+      // Pressed again before the game saw it up, or while something else holds it: it goes up for a
+      // frame, or the game would not notice.
+      const again = tapped & given & PRESSES;
+      tapped = again;
+      given = mask & ~again;
+      return given;
     },
     /** Forgets what is held, when the game goes on after a pause. */
     release() {

@@ -1,7 +1,7 @@
 //! Plays the first stage with the real ROM, given by the `GNG_ROM` environment variable.
 //! Without it these tests are skipped, because the ROM cannot be part of the repository.
 
-use gng_core::{Armor, Event, Game, Input, Phase};
+use gng_core::{Armor, Event, Game, Image, Input, Phase};
 use gng_rom::{level::PLAYABLE_LEVELS, Rom};
 
 fn game() -> Option<Game> {
@@ -601,4 +601,48 @@ fn arthur_is_pushed_when_he_goes_off_a_grave() {
         }
         assert!(g.player().body.px().0.abs_diff(out) <= 1);
     }
+}
+
+#[test]
+fn reapers_go_through_the_graves() {
+    const REAPER: u32 = 0x7_0408;
+    let Some(mut game) = game() else { return };
+    let mut on_graves = 0;
+    // From these places they rise, or come walking, where a grave is.
+    for x in [136, 168, 216, 264, 376, 952] {
+        game.teleport(x, 120);
+        for _ in 0..700 {
+            game.protect(9);
+            game.step(Input(0));
+            for s in game.sprites() {
+                if s.image != Image::Table(REAPER, 1) {
+                    continue;
+                }
+                // It may be falling from a ledge, but there is always a floor below.
+                let solid = |y: i32| [-6, 6].iter().any(|dx| game.level().solid(s.x + dx, y - 1));
+                let floor = (1..=s.y - 13).any(solid);
+                assert!(floor, "a reaper at {:?} for {x}", (s.x, s.y));
+                on_graves += u32::from((350..370).contains(&s.x));
+            }
+        }
+    }
+    assert!(on_graves > 20, "nobody went through: {on_graves}");
+}
+
+#[test]
+fn a_wide_screen_does_not_make_him_throw_less() {
+    let Some(mut game) = game() else { return };
+    let mut throws = |width| {
+        game.set_width(width);
+        game.teleport(192, 69);
+        let mut count = 0;
+        for t in 0..600 {
+            game.protect(9);
+            game.step(Input(if t % 10 < 4 { Input::FIRE } else { 0 }));
+            count += game.events().iter().filter(|e| **e == Event::Throw).count();
+        }
+        count
+    };
+    let (narrow, wide) = (throws(384), throws(640));
+    assert!(wide.abs_diff(narrow) <= narrow / 5, "{narrow} and {wide}");
 }

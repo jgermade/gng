@@ -5,10 +5,10 @@
 //! The script is a comma separated list of steps:
 //! `<frames>[buttons]` holds buttons (`r l d u f j s`), `@x:y` teleports, `!` saves a PPM
 //! image to `<out-prefix>N.ppm`, `wN` changes the weapon, `g` gives the gold armor, `pN` goes to a scene of the parade, `xN` sets the
-//! width, `e` toggles soft edges, `?` prints the state and `i` toggles invulnerability.
+//! width, `e` changes the edges: hard, soft, bright, `?` prints the state and `i` toggles invulnerability.
 
 use gng_core::{Armor, Game, Input, Weapon};
-use gng_render::{Frame, HEIGHT};
+use gng_render::{Edges, Frame, HEIGHT};
 use gng_rom::Rom;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -35,7 +35,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(n) = step.strip_prefix('x') {
             game.set_width(n.parse()?);
         } else if step == "e" {
-            frame.soft = !frame.soft;
+            frame.edges = match frame.edges {
+                Edges::Hard => Edges::Soft,
+                Edges::Soft => Edges::Bright,
+                Edges::Bright => Edges::Hard,
+            };
         } else if step == "g" {
             game.dress(Armor::Gold);
         } else if step == "i" {

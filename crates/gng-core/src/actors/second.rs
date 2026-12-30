@@ -170,6 +170,7 @@ pub fn block(a: &Actor) -> Option<Block> {
         top: y + top,
         platform: false,
         only_arthur: false,
+        crossed: false,
         rise: 0,
         carry: 0,
     };

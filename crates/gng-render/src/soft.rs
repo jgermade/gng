@@ -212,14 +212,22 @@ impl Plane<'_> {
 impl Softener {
     /// Puts the layers together, the last one in front.
     pub fn compose(&mut self, layers: &[Vec<u32>], width: usize, bright: bool, out: &mut [u8]) {
-        let (blend, average) = if bright {
-            (
-                blend_light as fn(u32, u32) -> u32,
-                average_light as fn(&_) -> _,
-            )
+        // Each one with its own code: this is done for every pixel of every outline.
+        if bright {
+            self.mix(layers, width, out, blend_light, average_light);
         } else {
-            (blend as _, average as _)
-        };
+            self.mix(layers, width, out, blend, average);
+        }
+    }
+
+    fn mix(
+        &mut self,
+        layers: &[Vec<u32>],
+        width: usize,
+        out: &mut [u8],
+        blend: impl Fn(u32, u32) -> u32,
+        average: impl Fn(&[u32; 9]) -> [u8; 4],
+    ) {
         let planes: Vec<_> = layers
             .iter()
             .filter(|l| l.iter().any(|p| *p != 0))
@@ -301,6 +309,10 @@ fn blend_light(over: u32, below: u32) -> u32 {
 
 /// As `average`, with the light.
 fn average_light(parts: &[u32; 9]) -> [u8; 4] {
+    if parts.iter().all(|p| *p == parts[0]) {
+        let [_, r, g, b] = parts[0].to_be_bytes();
+        return [r, g, b, 0xFF];
+    }
     let [red, green, blue] = [16, 8, 0].map(|shift| {
         let light = |p: &u32| (p >> shift & 0xFF).pow(2);
         root(parts.iter().map(light).sum::<u32>() / 9) as u8

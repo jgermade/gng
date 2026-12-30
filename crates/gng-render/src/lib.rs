@@ -4,6 +4,8 @@ mod hud;
 mod over;
 mod scenery;
 mod soft;
+
+pub use soft::Edges;
 mod story;
 mod title;
 mod town;
@@ -29,7 +31,7 @@ pub struct Frame {
     /// RGBA, row by row from the top.
     pub pixels: Vec<u8>,
     /// Rounds the steps of the outlines.
-    pub soft: bool,
+    pub edges: Edges,
     width: usize,
     /// What is drawn, from back to front: color, and element in the high byte. Zero is empty.
     /// Without soft edges all goes to the first one.
@@ -47,7 +49,7 @@ impl Default for Frame {
     fn default() -> Self {
         Self {
             pixels: Vec::new(),
-            soft: false,
+            edges: Edges::Hard,
             width: WIDTH,
             layers: vec![Vec::new()],
             softener: soft::Softener::default(),
@@ -75,7 +77,7 @@ impl Frame {
     /// What comes is in front of all, and the soft edges take it apart.
     fn next_layer(&mut self) {
         self.element = 1;
-        if self.count > 0 && !self.soft {
+        if self.count > 0 && self.edges == Edges::Hard {
             return;
         }
         self.count += 1;
@@ -112,8 +114,10 @@ impl Frame {
     /// Puts the layers together in `pixels`.
     fn finish(&mut self) {
         let layers = &self.layers[..self.count];
-        if self.soft {
-            self.softener.compose(layers, self.width, &mut self.pixels);
+        if self.edges != Edges::Hard {
+            let bright = self.edges == Edges::Bright;
+            self.softener
+                .compose(layers, self.width, bright, &mut self.pixels);
             return;
         }
         for (out, color) in self

@@ -51,6 +51,39 @@ async function testLanguages(browser, url) {
   await page.close();
 }
 
+/** A button pressed again must be seen up in between, whatever else holds it. */
+async function testPresses(page) {
+  const seen = await page.evaluate(async () => {
+    const { createInput } = await import('./input.js');
+    const input = createInput(document.getElementById('touch'));
+    const key = (type, code) => document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+    const FIRE = 16;
+    const read = (times) => Array.from({ length: times }, () => (input.read() & FIRE ? 1 : 0)).join('');
+    const seen = [];
+    key('keydown', 'KeyX');
+    seen.push(read(3));
+    // Between two frames.
+    key('keyup', 'KeyX');
+    key('keydown', 'KeyX');
+    seen.push(read(3));
+    // A key whose end never came, and the other one.
+    key('keydown', 'ControlLeft');
+    key('keyup', 'ControlLeft');
+    seen.push(read(3));
+    key('keyup', 'KeyX');
+    seen.push(read(2));
+    // Walking does not stop for a frame.
+    key('keydown', 'ArrowLeft');
+    input.read();
+    key('keyup', 'ArrowLeft');
+    key('keydown', 'ArrowLeft');
+    seen.push(String(input.read()));
+    key('keyup', 'ArrowLeft');
+    return seen;
+  });
+  assert.deepStrictEqual(seen, ['111', '011', '011', '00', '2']);
+}
+
 /** A phone: two thumbs at once, and the full screen only while it is held sideways. */
 async function testPhone(browser, url, errors) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -234,6 +267,7 @@ async function testPhone(browser, url, errors) {
 
   await page.goto(url);
   await testLanguages(browser, url);
+  await testPresses(page);
   await page.setInputFiles('#rom', { name: 'bad.zip', mimeType: 'application/zip', buffer: Buffer.from('nope') });
   await page.waitForFunction(() => document.getElementById('status').textContent.length > 0
     && !document.getElementById('status').textContent.startsWith('Reading'));
@@ -299,8 +333,12 @@ async function testPhone(browser, url, errors) {
     assert(Math.abs(await ratio() - 384 / 224) < 0.01, 'the pixels are square');
     const hard = await screen();
     await press('ArrowDown', 'ArrowDown', 'ArrowRight');
-    assert((await screen()).colors > 2 * hard.colors, 'soft edges have half tones');
+    const soft = await screen();
+    assert(soft.colors > 2 * hard.colors, 'soft edges have half tones');
     await shot('menu-soft');
+    await press('ArrowRight');
+    const bright = await screen();
+    assert(bright.colors > 2 * hard.colors && bright.sum !== soft.sum, 'bright ones have others');
     await press('ArrowRight');
     assert.deepStrictEqual(await screen(), hard, 'and without them all is as it was');
     await press('ArrowUp', 'ArrowRight', 'ArrowUp');

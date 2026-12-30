@@ -5,7 +5,7 @@
 
 use gng_audio::Player;
 use gng_core::{Event, Game, Input, Phase, Ranking, Weapon};
-use gng_render::Frame;
+use gng_render::{Edges, Frame};
 use gng_rom::Rom;
 use std::cell::RefCell;
 
@@ -301,8 +301,14 @@ pub extern "C" fn set_width(width: u32) -> u32 {
 
 /// Rounds the steps of the outlines, or shows the pixels of the original.
 #[no_mangle]
-pub extern "C" fn set_soft(on: u32) {
-    with(|s| s.frame.soft = on != 0);
+pub extern "C" fn set_edges(edges: u32) {
+    with(|s| {
+        s.frame.edges = match edges {
+            0 => Edges::Hard,
+            1 => Edges::Soft,
+            _ => Edges::Bright,
+        };
+    });
 }
 
 /// Advances one frame with the given buttons (see `gng_core::Input`).

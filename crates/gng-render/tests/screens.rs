@@ -237,7 +237,7 @@ fn a_wide_screen_shows_the_same_and_more() {
         let lit = more.as_chunks::<4>().0.iter().any(|p| p[..3] != [0; 3]);
         assert!(lit || y < 150, "line {y} goes on");
     }
-    wide.soft = true;
+    wide.edges = gng_render::Edges::Soft;
     let hard = wide.pixels.clone();
     wide.draw(&game);
     let same = hard

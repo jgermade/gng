@@ -62,7 +62,8 @@ export async function loadEngine(url) {
     /** Asks for another width of the picture, and returns the one that it takes. */
     setWidth(width) { return wasm.set_width(width); },
     /** Whether the outlines lose their steps. */
-    setSoft(on) { wasm.set_soft(on ? 1 : 0); },
+    /** Hard (0), soft (1) or soft and bright (2). */
+    setEdges(edges) { wasm.set_edges(edges); },
     /** Draws the current frame into an ImageData of that width. */
     draw(image) {
       image.data.set(bytes(wasm.draw(), image.width * HEIGHT * 4));

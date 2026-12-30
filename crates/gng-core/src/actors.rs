@@ -111,7 +111,7 @@ pub mod table {
 }
 
 /// Terrain box of walking creatures.
-const WALKER: Bounds = bounds(0, 0, 6, 18);
+const WALKER: Bounds = bounds(0, 0, 6, 15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
@@ -989,7 +989,21 @@ impl Actor {
         self.remove |= !(left..right).contains(&x) || !(-48 - margin / 2..=460).contains(&sy);
     }
 
+    /// Whether it goes through the graves.
+    pub fn crosses(&self) -> bool {
+        !matches!(self.kind, Kind::Pot | Kind::Item(_) | Kind::Vomit)
+    }
+
+    /// A reaper. One of its pictures in the ground is higher than the others.
     fn reaper(&mut self, w: &mut World, stone: bool, dx: i32) {
+        const HIGH: u16 = 24;
+        const HIGHER: i32 = px(8);
+        let was = i32::from(self.frame == HIGH);
+        self.prowl(w, stone, dx);
+        self.body.y += HIGHER * (i32::from(self.frame == HIGH) - was);
+    }
+
+    fn prowl(&mut self, w: &mut World, stone: bool, dx: i32) {
         match self.stage {
             0 => {
                 if self.time == 1 {

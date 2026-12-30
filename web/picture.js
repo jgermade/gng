@@ -24,7 +24,7 @@ export function createPicture(canvas) {
     root.style.setProperty('--shape', across / down * width / WIDTH);
     root.style.setProperty('--pixels', settings.pixels);
     if (!game) return;
-    game.setSoft(settings.edges !== '');
+    game.setEdges({ on: 1, bright: 2 }[settings.edges] ?? 0);
     if (image?.width !== width) {
       image = new ImageData(width, HEIGHT);
       canvas.width = width;

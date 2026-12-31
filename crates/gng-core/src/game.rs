@@ -14,6 +14,7 @@ use crate::{
     map, parade,
     physics::{overlap, Block, Terrain},
     player::{Armor, Player, Throw, Weapon},
+    pots::{Pots, Prize},
     rank::{changed, Grade, Rank},
     save::{Move, Start, Tape},
     stage::{self, Stage},
@@ -176,8 +177,8 @@ enum Slot {
     Killed,
 }
 
-fn drops(rom: &Rom, current: Weapon) -> [Weapon; 16] {
-    rom.weapon_drops(current as u32)
+fn drops(rom: &Rom, level: usize, current: Weapon) -> [Weapon; 16] {
+    rom.weapon_drops(level as u32, current as u32)
         .map(|i| Weapon::ALL[usize::from(i) % Weapon::ALL.len()])
 }
 
@@ -234,6 +235,10 @@ pub struct Game {
     fire_timer: u32,
     /// Fire bats seen, which gives the pause until the next one.
     bats: usize,
+    /// Insects seen in this part of the stage, and frames before the next one.
+    insects: usize,
+    insect_timer: u32,
+    pots: Pots,
     /// The boss has left its key.
     key_falls: bool,
     /// Frames since Arthur went through the door.
@@ -245,7 +250,7 @@ pub struct Game {
     wind: Rng,
     /// How it pushes Arthur in the first stage.
     gale: stage1::Gale,
-    /// Chests seen since the beginning of the stage.
+    /// Chests seen since the beginning of this half of the stage.
     chests: u32,
     rank: Rank,
     /// Which of the games that play themselves comes next.
@@ -328,6 +333,9 @@ impl Game {
             legs: Vec::new(),
             fire_timer: 0,
             bats: 0,
+            insects: 0,
+            insect_timer: 0,
+            pots: Pots::new(),
             key_falls: false,
             spikes: Vec::new(),
             bridge: None,
@@ -603,6 +611,9 @@ impl Game {
         self.clock = stage.map_or(0, |s| s.time_limits[self.checkpoint]) * FRAMES_PER_SECOND;
         self.fire_timer = 60;
         self.bats = 0;
+        self.insects = 0;
+        self.insect_timer = 60;
+        self.pots.busy = false;
         self.key_falls = false;
         self.door_wait = 0;
         self.spawn_timer = 60;
@@ -735,6 +746,7 @@ impl Game {
             rng: self.rng.state(),
             wind: self.wind.state(),
             rank: self.rank.to_words(),
+            pots: self.pots.to_word(),
         }
     }
 
@@ -780,6 +792,7 @@ impl Game {
         self.rng = Rng::new(start.rng);
         self.wind = Rng::new(start.wind);
         self.rank = Rank::from_words(start.rank);
+        self.pots = Pots::from_word(start.pots);
         self.enter(match start.phase {
             0 => Phase::Intro,
             1 => Phase::Map,
@@ -892,6 +905,7 @@ impl Game {
         self.score = 0;
         self.lives = LIVES;
         self.next_life = EXTRA_LIVES[0];
+        self.pots = Pots::new();
     }
 
     /// Tells the story from its beginning. The title comes after it.
@@ -904,6 +918,7 @@ impl Game {
         let demo = demo::game(self.demo);
         self.refill();
         self.rng = Rng::new(demo.seed);
+        self.pots = Pots::new();
         self.rank = Rank::new();
         self.checkpoint = demo.checkpoint;
         self.player.weapon = Weapon::Lance;
@@ -1072,6 +1087,7 @@ impl Game {
         let start = parade::start(&self.rom, scene);
         self.scene = scene;
         self.rng = Rng::new(parade::SEEDS[scene as usize]);
+        self.pots = Pots::new();
         self.rank = Rank::new();
         self.checkpoint = start.checkpoint;
         self.select_level(start.level);
@@ -1621,6 +1637,9 @@ impl Game {
                     {
                         continue;
                     }
+                    if stage::restarts_chests(self.level_index, p) {
+                        self.chests = 0;
+                    }
                     self.actors.push((Actor::new(p.kind, p.x, p.y), Some(i)));
                 }
                 Slot::Used if !near && !self.actors.iter().any(|(_, s)| *s == Some(i)) => {
@@ -1642,6 +1661,8 @@ impl Game {
     fn spawn(&mut self) {
         self.spawn_timer = self.spawn_timer.saturating_sub(1);
         self.fire_timer = self.fire_timer.saturating_sub(1);
+        self.pots.busy = self.actors.iter().any(|(a, _)| a.pot.is_some());
+        self.pots.many = self.level_index == stage3::LEVEL && self.checkpoint == 0;
         if self.is_exploration() || !self.player.alive() {
             return;
         }
@@ -1767,6 +1788,9 @@ impl Game {
         let (x, y) = self.player.body.px();
         let cy = self.camera.1;
         let (left, right) = self.edges();
+        if stage2::INSECTS.contains(&x) {
+            return self.send_insect();
+        }
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
         let mut born = Vec::new();
         if self.spawn_timer > 0 {
@@ -1789,17 +1813,6 @@ impl Game {
                     });
                 }
             }
-        } else if stage2::INSECTS.contains(&x) {
-            self.spawn_timer = changed(60, self.grade().byte(0x3_BA0C));
-            let most = changed(1, self.grade().byte(0x3_B8C0)) as usize;
-            if count(|k| *k == Kind::Insect) < most {
-                let from_left = self.rng.below(3) == 0;
-                let from = if from_left { left - 24 } else { right };
-                let height = [0, 53][self.rng.below(2) as usize];
-                let mut insect = Actor::new(Kind::Insect, from, y + height);
-                insect.right = from_left;
-                born.push(insect);
-            }
         } else if stage2::BATS.contains(&x) {
             // Under the burning ceiling there are fewer, from both sides.
             const PAUSES: [u32; 4] = [83, 103, 203, 123];
@@ -1812,11 +1825,12 @@ impl Game {
             let sooner = self.grade().half(0x4_6C4A);
             self.spawn_timer = changed(self.spawn_timer, sooner);
             self.bats += 1;
-            let pot = self.rng.below(4) == 0;
             let height = self.rng.below(5) as usize;
             let from_left = town && self.rng.below(2) == 0;
             let from = if from_left { left + 2 } else { right - 2 };
-            born.push(Actor::bat(pot, from, cy, height, from_left));
+            let mut bat = Actor::bat(from, cy, height, from_left);
+            bat.pot = self.pots.next();
+            born.push(bat);
         }
         if self.fire_timer == 0 && stage2::SPILLS.contains(&x) {
             self.fire_timer = 70 + 35 * self.rng.below(5);
@@ -1829,31 +1843,73 @@ impl Game {
     /// The same for the third stage.
     fn spawn_third(&mut self) {
         const MOST_GREMLINS: usize = 5;
-        if self.spawn_timer > 0 {
+        let x = self.player.body.px().0;
+        if stage3::INSECTS.contains(&x) {
+            return self.send_insect();
+        }
+        if self.spawn_timer > 0 || !stage3::GREMLINS.contains(&x) {
             return;
         }
-        let (x, y) = self.player.body.px();
         let cy = self.camera.1;
         let (left, right) = self.edges();
         let count = |f: fn(&Kind) -> bool| self.actors.iter().filter(|(a, _)| f(&a.kind)).count();
-        let born = if stage3::GREMLINS.contains(&x) {
-            self.spawn_timer = 60 + self.rng.below(100);
-            if count(|k| matches!(k, Kind::Gremlin { .. })) >= MOST_GREMLINS {
-                return;
-            }
-            let pot = self.rng.below(5) == 0;
-            // They come from the same places, if the screen shows them.
-            let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
-            let nest = stage3::NESTS[place].clamp(left + 16, right - 16);
-            let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
-            Actor::gremlin_at(pot, false, nest, cy, height)
-        } else if stage3::INSECTS.contains(&x) {
-            self.spawn_timer = 300;
-            Actor::new(Kind::Insect, right, y)
-        } else {
+        self.spawn_timer = 60 + self.rng.below(100);
+        if count(|k| matches!(k, Kind::Gremlin { .. })) >= MOST_GREMLINS {
             return;
+        }
+        // They come from the same places, if the screen shows them.
+        let place = self.rng.below(stage3::NESTS.len() as u32) as usize;
+        let nest = stage3::NESTS[place].clamp(left + 16, right - 16);
+        let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
+        let mut gremlin = Actor::gremlin_at(false, nest, cy, height);
+        gremlin.pot = self.pots.next();
+        self.actors.push((gremlin, None));
+    }
+
+    /// Insects cross the screen, one at a time in the easiest games: the next one waits for the
+    /// other to leave.
+    fn send_insect(&mut self) {
+        /// What is added to the height of Arthur in the second stage.
+        const HEIGHTS: [i32; 16] = [56, 0, 56, 0, -40, 0, 56, 0, 0, 0, -40, -40, -40, 56, 56, 56];
+        let most = changed(1, self.grade().byte(0x3_B8C0)) as usize;
+        let insect = |(a, _): &&(Actor, Option<usize>)| a.kind == Kind::Insect;
+        if self.actors.iter().filter(insect).count() >= most {
+            return;
+        }
+        self.insect_timer = self.insect_timer.saturating_sub(1);
+        if self.insect_timer > 0 {
+            return;
+        }
+        let caves = self.level_index == 1;
+        let pause = match (caves, self.rng.below(16)) {
+            (true, 0..6) => 48,
+            (true, _) | (false, 0..8) => 66,
+            _ => 126,
         };
-        self.actors.push((born, None));
+        self.insect_timer = changed(pause, self.grade().byte(0x3_BA0C));
+        // The first and the third of each four come from the right, the last one from the left.
+        let turn = self.insects % 4;
+        self.insects += 1;
+        let from_left = turn == 3 || turn == 1 && self.rng.below(16) >= 7;
+        let place = self.rng.below(16) as usize;
+        let pot = if caves { None } else { self.pots.next() };
+        // After the second stage the original reads the wrong table: four of these heights are
+        // so far up that nobody sees the insect, and the others are all the same.
+        let height = match HEIGHTS[place] {
+            height if caves => height,
+            -40 => return,
+            _ => 2,
+        };
+        let (left, right) = self.edges();
+        let from = if from_left { left - 24 } else { right };
+        let y = self.player.body.px().1 + height;
+        let pace = match self.level_index {
+            stage5::LEVEL => 2,
+            _ => usize::from(turn == 3),
+        };
+        let mut insect = Actor::insect(pace, from, y, from_left);
+        insect.pot = pot;
+        self.actors.push((insect, None));
     }
 
     /// The same for the fourth stage: reapers in the forest, and bugs under the ice.
@@ -1887,6 +1943,9 @@ impl Game {
     /// The same for the fifth stage: dragons, the balls of the skulls, and imps.
     fn spawn_fifth(&mut self) {
         let (x, y) = self.player.body.px();
+        if stage5::has_insects(x, y) {
+            self.send_insect();
+        }
         let (cx, cy) = self.camera;
         let (left, right) = self.edges();
         if stage5::is_gauntlet(x, y) && self.time.is_multiple_of(stage5::VOLLEY_PERIOD) {
@@ -1905,10 +1964,11 @@ impl Game {
             if count(|k| matches!(k, Kind::Gremlin { .. })) >= stage5::MOST_IMPS {
                 return;
             }
-            let pot = self.rng.below(8) == 0;
             let from = cx + stage5::IMPS_COME[self.rng.below(4) as usize];
             let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
-            Actor::gremlin_at(pot, true, from, cy, height)
+            let mut imp = Actor::gremlin_at(true, from, cy, height);
+            imp.pot = self.pots.next();
+            imp
         } else {
             self.spawn_timer = stage5::DRAGON_PERIOD;
             if count(|k| *k == Kind::Dragon) >= stage5::MOST_DRAGONS {
@@ -2002,7 +2062,9 @@ impl Game {
             events: &mut self.events,
             spawned: Vec::new(),
             armor: self.player.armor,
-            drops: drops(&self.rom, self.player.weapon),
+            drops: drops(&self.rom, self.level_index, self.player.weapon),
+            pots: &mut self.pots,
+            level: self.level_index,
             chests: &mut self.chests,
             rules,
             grade: Grade::new(&self.rom, self.rank),
@@ -2053,7 +2115,9 @@ impl Game {
             events: &mut self.events,
             spawned: Vec::new(),
             armor: self.player.armor,
-            drops: drops(&self.rom, self.player.weapon),
+            drops: drops(&self.rom, self.level_index, self.player.weapon),
+            pots: &mut self.pots,
+            level: self.level_index,
             chests: &mut self.chests,
             rules,
             grade: Grade::new(&self.rom, self.rank),
@@ -2071,7 +2135,7 @@ impl Game {
             let struck = self
                 .boss
                 .as_mut()
-                .and_then(|b| b.struck(at, bounds, shot.power()));
+                .and_then(|b| b.struck(at, bounds, b.hurt_by(shot.power(), shot.is_cannon())));
             let mut killed = false;
             let hit = self.actors.iter_mut().find_map(|(a, slot)| {
                 (!a.remove && a.struck(&self.rom, at, bounds)).then_some((a, slot))
@@ -2133,7 +2197,9 @@ impl Game {
             events: &mut self.events,
             spawned: Vec::new(),
             armor: self.player.armor,
-            drops: drops(&self.rom, self.player.weapon),
+            drops: drops(&self.rom, self.level_index, self.player.weapon),
+            pots: &mut self.pots,
+            level: self.level_index,
             chests: &mut self.chests,
             rules,
             grade: Grade::new(&self.rom, self.rank),
@@ -2175,9 +2241,10 @@ impl Game {
         }
         if let (Some(boss), Some(spell), Some(hits)) = (&mut self.boss, &mut self.spell, hits) {
             if spell.spent == 0 {
+                let power = boss.hurt_by(spell.power(), false);
                 let struck = hits
                     .iter()
-                    .filter_map(|(at, b)| boss.struck(*at, *b, spell.power()))
+                    .filter_map(|(at, b)| boss.struck(*at, *b, power))
                     .reduce(|a, b| a || b);
                 if let Some(damaged) = struck {
                     spell.spent = spell.immunity();
@@ -2200,16 +2267,21 @@ impl Game {
         }
         let at = self.player.body.px();
         let hurt = self.player.frame(&self.rom).hurt;
-        let mut picked = None;
+        let (mut picked, mut sum) = (None, None);
         for (a, _) in &mut self.actors {
             if let Kind::Item(item) = a.kind {
                 let reach = crate::physics::bounds(0, 0, 12, 22);
                 if overlap(a.body.px(), reach, at, hurt) && a.time > 20 {
                     a.remove = true;
                     picked = Some(item);
+                    if matches!(item, Item::Prize(_)) {
+                        let (x, y) = a.body.px();
+                        sum = Some(a.sum_of_prize(x, y));
+                    }
                 }
             }
         }
+        self.actors.extend(sum.map(|s| (s, None)));
         // Measured: larger than the box that the key has in the ROM.
         let reach = crate::physics::bounds(0, 0, 22, 12);
         let key = self
@@ -2232,7 +2304,10 @@ impl Game {
         match picked {
             Some(Item::Weapon(w)) => self.player.weapon = w,
             Some(Item::Armor(armor)) => self.player.wear(&self.rom, armor),
-            Some(Item::Statue) => self.score += 200,
+            Some(Item::Prize(prize)) => {
+                self.score += prize.points();
+                self.lives += u32::from(prize == Prize::Life);
+            }
             None => {}
         }
         if let Some(item) = picked {
@@ -2250,10 +2325,14 @@ impl Game {
             .iter_mut()
             .find(|(a, _)| a.touches(&self.rom, at, hurt));
         let touched = attacker.is_some() || self.boss.as_ref().is_some_and(|b| b.harms(at, hurt));
+        let crushed = attacker.as_ref().is_some_and(|(a, _)| a.crushes());
         if let Some((attacker, _)) = attacker {
             attacker.connected();
         }
-        if touched {
+        if crushed {
+            self.player.die(&self.rom);
+            self.events.push(Event::Die);
+        } else if touched {
             self.hurt_player();
         }
     }

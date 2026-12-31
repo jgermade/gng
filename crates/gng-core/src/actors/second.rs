@@ -25,6 +25,10 @@ const DEVIL_STANDS: i32 = 26;
 const TURTLE_SPEED: i32 = 102;
 const TURTLE_WALK: [u16; 5] = [6, 7, 8, 12, 9];
 
+/// Speeds of insects when they go straight and up or down, and how fast they do that: most of
+/// them, one of each four, and those of the fifth stage.
+const INSECTS: [(i32, i32, i32); 3] = [(336, 310, 128), (384, 354, 146), (435, 401, 166)];
+
 mod turtle {
     pub const OPENS: u8 = 0;
     pub const WALKS: u8 = 1;
@@ -129,17 +133,18 @@ const CEILING: i32 = 450;
 
 pub fn health(kind: Kind) -> u8 {
     match kind {
-        Kind::Insect | Kind::Bat { .. } | Kind::Ember => 1,
+        Kind::Insect | Kind::Bat | Kind::Ember => 1,
         Kind::Turtle | Kind::Plant => 2,
         Kind::StarMan => 3,
-        Kind::Devil { .. } => 4,
+        // Those of the last stage are weaker.
+        Kind::Devil { perched } => 3 + u8::from(perched),
         _ => 0,
     }
 }
 
 pub fn score(kind: Kind) -> u32 {
     match kind {
-        Kind::Insect | Kind::Bat { .. } => 100,
+        Kind::Insect | Kind::Bat => 100,
         Kind::Turtle => 200,
         Kind::Plant | Kind::Devil { .. } => 500,
         _ => 0,
@@ -150,7 +155,7 @@ pub fn score(kind: Kind) -> u32 {
 pub fn death(kind: Kind) -> Option<(u32, u16, u16, u16)> {
     Some(match kind {
         Kind::Insect => (table::INSECT, 5, 7, 4),
-        Kind::Bat { .. } => (table::BAT, 3, 6, 4),
+        Kind::Bat => (table::BAT, 3, 6, 4),
         Kind::Turtle => (table::TURTLE, 41, 46, 5),
         Kind::Plant => (table::PLANT, 5, 10, 5),
         Kind::Devil { .. } => (table::DEVIL, 9, 14, 7),
@@ -211,7 +216,7 @@ impl Actor {
             Kind::Devil { .. } if self.stage == devil::HIT => return None,
             Kind::Devil { .. } => 31,
             Kind::ThrownSkull | Kind::StarMan | Kind::Glint => 27,
-            Kind::Bat { .. } => 76,
+            Kind::Bat => 76,
             Kind::Plant => 135,
             Kind::Eye => 136,
             Kind::Furnace { .. } if self.frame == 13 => return None,
@@ -251,14 +256,14 @@ impl Actor {
             Kind::Insect => {
                 // It zigzags down and up.
                 self.frame = [0, 1, 3, 2][(self.time / 4 % 4) as usize];
-                let slope = match (self.time + 20) % 120 {
-                    0..40 => 128,
-                    40..60 | 100..120 => 0,
-                    _ => -128,
+                let (level, slanted, slope) = INSECTS[self.part];
+                let (speed, slope) = match (self.time + 20) % 120 {
+                    0..40 => (slanted, slope),
+                    40..60 | 100..120 => (level, 0),
+                    _ => (slanted, -slope),
                 };
                 // The same is added to both, so only those that go to the right are faster.
-                let speed = if self.right { 272 } else { -374 };
-                let speed = speed + w.grade.word(0x3_BC5C, 2);
+                let speed = speed * self.side() - 51 + w.grade.word(0x3_BC5C, 2);
                 (self.body.vx, self.body.vy) = (speed, slope);
                 self.body.advance();
             }
@@ -306,7 +311,7 @@ impl Actor {
                     self.body.y += travel.signum() * speed.min(px(travel.abs()) - done);
                 }
             }
-            Kind::Bat { .. } => {
+            Kind::Bat => {
                 // The curve was decided when it appeared.
                 self.cycle(0, 3, 5);
                 if self.time > 4 {
@@ -826,24 +831,23 @@ impl Actor {
     }
 
     pub(super) fn second_extra_sprites(&self, out: &mut Vec<Sprite>) {
+        if self.kind != Kind::Windmill {
+            return;
+        }
         let (x, y) = self.body.px();
-        let mut add = |dy, image| {
-            out.push(Sprite {
+        let frame = (self.time / ORBIT_TICKS % 8) as u16;
+        out.extend(
+            [
+                Image::Table(table::ARM, frame),
+                Image::Upside(table::LOW_ARM, frame),
+            ]
+            .map(|image| Sprite {
                 x,
-                y: y + dy,
+                y,
                 flip: false,
                 image,
-            });
-        };
-        match self.kind {
-            Kind::Windmill => {
-                let frame = (self.time / ORBIT_TICKS % 8) as u16;
-                add(0, Image::Table(table::ARM, frame));
-                add(0, Image::Upside(table::LOW_ARM, frame));
-            }
-            Kind::Bat { pot: true } => add(-12, Image::Table(table::ITEMS, 0)),
-            _ => {}
-        }
+            }),
+        );
     }
 
     pub(super) fn second_sprite(&self) -> Option<Sprite> {
@@ -865,7 +869,7 @@ impl Actor {
             Kind::StarMan => table::STAR_MAN,
             Kind::Glint => table::GLINT,
             Kind::Column { .. } => table::COLUMN,
-            Kind::Bat { .. } => {
+            Kind::Bat => {
                 flip = false;
                 table::BAT
             }
@@ -901,8 +905,16 @@ impl Actor {
         })
     }
 
+    /// An insect that crosses the screen, with one of the paces of [`INSECTS`].
+    pub fn insect(pace: usize, x: i32, y: i32, right: bool) -> Self {
+        let mut insect = Self::new(Kind::Insect, x, y);
+        insect.right = right;
+        insect.part = pace;
+        insect
+    }
+
     /// A bat of fire that comes from a side. How high it appears decides its curve.
-    pub fn bat(pot: bool, x: i32, camera_y: i32, height: usize, from_left: bool) -> Self {
+    pub fn bat(x: i32, camera_y: i32, height: usize, from_left: bool) -> Self {
         // Height over the camera, speed and turn.
         const CURVES: [(i32, i32, i32, i32); 5] = [
             (64, -423, 73, 4),
@@ -913,7 +925,7 @@ impl Actor {
         ];
         let (height, vx, vy, turn) = CURVES[height % CURVES.len()];
         let side = if from_left { -1 } else { 1 };
-        let mut bat = Self::new(Kind::Bat { pot }, x, camera_y + height).moving(side * vx, vy);
+        let mut bat = Self::new(Kind::Bat, x, camera_y + height).moving(side * vx, vy);
         bat.home.0 = turn;
         bat
     }

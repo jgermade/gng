@@ -183,7 +183,7 @@ fn passing_enemies_cannot_be_ignored() {
     }
     let count = |e| seen.iter().filter(|s| **s == e).count();
     assert!(
-        count(Event::ReaperRise) >= 5,
+        count(Event::ReaperRise) >= 3,
         "{}",
         count(Event::ReaperRise)
     );

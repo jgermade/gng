@@ -595,6 +595,8 @@ mod tests {
             armor: crate::Armor::Steel,
             drops: [crate::Weapon::Lance; 16],
             chests: &mut 0,
+            pots: &mut crate::pots::Pots::new(),
+            level: 0,
             grade: crate::rank::tests::grade(),
             rules: crate::actors::ChestRules {
                 halfway: false,

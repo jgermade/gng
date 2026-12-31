@@ -20,6 +20,7 @@ mod over;
 mod parade;
 mod physics;
 mod player;
+mod pots;
 mod rank;
 mod save;
 mod stage;

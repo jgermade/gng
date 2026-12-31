@@ -562,12 +562,6 @@ impl Actor {
     pub(super) fn third_extra_sprites(&self, out: &mut Vec<Sprite>) {
         let (x, y) = self.body.px();
         match self.kind {
-            Kind::Gremlin { pot: true, .. } => out.push(Sprite {
-                x,
-                y: y + 24,
-                flip: false,
-                image: Image::Table(table::ITEMS, 0),
-            }),
             Kind::Jaws { look } => {
                 // The two halves, open, half open and closed.
                 const HEADS: [[(u16, u16); 3]; 4] = [
@@ -668,8 +662,8 @@ impl Actor {
     }
 
     /// A gremlin that comes from the top of the screen to hover at a height of the screen.
-    pub fn gremlin_at(pot: bool, gray: bool, x: i32, camera_y: i32, height: i32) -> Self {
-        let mut gremlin = Self::new(Kind::Gremlin { pot, gray }, x, camera_y + 271);
+    pub fn gremlin_at(gray: bool, x: i32, camera_y: i32, height: i32) -> Self {
+        let mut gremlin = Self::new(Kind::Gremlin { gray }, x, camera_y + 271);
         gremlin.home.1 = height;
         gremlin
     }
@@ -713,7 +707,7 @@ mod tests {
     #[test]
     fn gremlins_swing_and_dive_as_in_the_original() {
         let fly = |angles: &mut dyn Iterator<Item = i32>| {
-            let mut g = Actor::gremlin_at(false, false, 0, 17, 0);
+            let mut g = Actor::gremlin_at(false, 0, 17, 0);
             g.home.0 = 1;
             let path: Vec<_> = angles
                 .map(|angle| {

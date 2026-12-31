@@ -34,6 +34,8 @@ pub(crate) struct Start {
     pub rng: u32,
     pub wind: u32,
     pub rank: [u32; 3],
+    /// Counts of the pots. Games saved before they existed have a zero.
+    pub pots: u32,
 }
 
 impl Start {
@@ -54,7 +56,7 @@ impl Start {
             rank,
             wait,
             began,
-            0,
+            self.pots,
         ]
     }
 
@@ -78,6 +80,7 @@ impl Start {
             rng: words[8],
             wind: words[9],
             rank: [words[10], words[11], words[12]],
+            pots: words[13],
         }
     }
 }
@@ -207,6 +210,7 @@ mod tests {
             rng: 0xDEAD_BEEF,
             wind: 9,
             rank: [0x28, 1000, 0],
+            pots: 7,
         });
         (0..300).for_each(|_| tape.hold(1));
         tape.widen(640);

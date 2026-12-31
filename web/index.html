@@ -57,6 +57,7 @@
           <button class="row" id="restart" data-note="Back to the title. This game is lost.">Start again</button>
           <button class="row" data-page="saves-page">Saved games</button>
           <button class="row" data-page="picture-page">Picture and sound</button>
+          <button class="row" data-page="mods-page">Mods</button>
           <button class="row" data-page="controls-page">Controls</button>
           <button class="row" data-page="rom-page">ROM set</button>
           <button class="row" id="leave" data-note="The game waits where you left it." hidden>Leave</button>
@@ -93,6 +94,12 @@
           <label class="row option">
             <span>Volume</span>
             <select id="volume"></select>
+          </label>
+        </div>
+        <div class="page" id="mods-page" data-title="Mods" hidden>
+          <label class="row option" data-note="Corrects faults of the arcade game: a prize that never appears, insects out of the screen, pots that float, and reapers in front of the graves.">
+            <span>Fix original bugs</span>
+            <select id="fixes"><option value="">Off</option><option value="on">On</option></select>
           </label>
         </div>
         <div class="page" id="controls-page" data-title="Controls" hidden>

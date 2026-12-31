@@ -1,7 +1,7 @@
 //! The pots that some enemies carry. Nothing in them is by chance: the game counts the enemies
 //! that could carry one, and the pots, during the whole game.
 
-use crate::Weapon;
+use crate::{Rng, Weapon};
 
 /// One of so many enemies carries a pot, if there is no other around.
 const CARRIER: u32 = 4;
@@ -10,6 +10,10 @@ const WEAPON: u32 = 3;
 const KNIGHT: u32 = 10;
 /// Pots before the first extra life. After each one, so many more are needed.
 const LIFE: u32 = 32;
+
+/// Of 16 pots after a long count, those that would have points instead of an extra life. The
+/// original forgets them at once, and always leaves the extra life.
+const FORTUNE: u32 = 11;
 
 /// So that the counts fit when the game is saved.
 const LONGEST: u32 = 63 * LIFE;
@@ -20,6 +24,8 @@ pub enum Prize {
     Statue,
     /// The same with his armor, worth more.
     Knight,
+    /// Many points, that the original never gives.
+    Fortune,
     /// An extra life.
     Life,
     Weapon,
@@ -31,6 +37,7 @@ impl Prize {
         match self {
             Self::Statue => 200,
             Self::Knight => 500,
+            Self::Fortune => 10_000,
             Self::Life | Self::Weapon => 0,
         }
     }
@@ -41,6 +48,7 @@ impl Prize {
         match self {
             Self::Statue | Self::Weapon => stage,
             Self::Knight => stage + 2,
+            Self::Fortune => 47,
             Self::Life => 49,
         }
     }
@@ -50,6 +58,7 @@ impl Prize {
         match self {
             Self::Statue | Self::Weapon => 51,
             Self::Knight => 53,
+            Self::Fortune => 55,
             Self::Life => 57,
         }
     }
@@ -61,6 +70,8 @@ pub struct Pots {
     pub busy: bool,
     /// Several pots can be around here.
     pub many: bool,
+    /// Prizes that the original forgets are given.
+    pub fixed: bool,
     /// The last weapon that was found: the next one is another.
     pub last: Weapon,
     carrier: u32,
@@ -75,6 +86,7 @@ impl Pots {
         Self {
             busy: false,
             many: false,
+            fixed: false,
             last: Weapon::Lance,
             carrier: CARRIER,
             weapon: WEAPON,
@@ -116,7 +128,7 @@ impl Pots {
     }
 
     /// Called for each enemy that could carry a pot. Returns what is in the one that it carries.
-    pub fn next(&mut self) -> Option<Prize> {
+    pub fn next(&mut self, rng: &mut Rng) -> Option<Prize> {
         if self.busy && !self.many {
             return None;
         }
@@ -131,7 +143,11 @@ impl Pots {
         if self.life == 0 {
             self.lives = (self.lives + LIFE).min(LONGEST);
             self.life = self.lives;
-            return Some(Prize::Life);
+            return Some(if self.fixed && rng.below(16) < FORTUNE {
+                Prize::Fortune
+            } else {
+                Prize::Life
+            });
         }
         self.knight -= 1;
         if self.knight == 0 {
@@ -161,10 +177,11 @@ mod tests {
 
     /// What is in the pots, if each one disappears before the next enemy comes.
     fn prizes(pots: &mut Pots, enemies: u32) -> Vec<Option<Prize>> {
+        let mut rng = Rng::new(1);
         (0..enemies)
             .map(|_| {
                 pots.busy = false;
-                pots.next()
+                pots.next(&mut rng)
             })
             .collect()
     }
@@ -181,11 +198,14 @@ mod tests {
 
     #[test]
     fn enemies_do_not_count_while_a_pot_is_around() {
-        let mut pots = Pots::new();
-        assert!((0..4).any(|_| pots.next().is_some()));
-        assert!((0..40).all(|_| pots.next().is_none()));
+        let (mut pots, mut rng) = (Pots::new(), Rng::new(1));
+        assert!((0..4).any(|_| pots.next(&mut rng).is_some()));
+        assert!((0..40).all(|_| pots.next(&mut rng).is_none()));
         pots.many = true;
-        assert_eq!((0..40).filter(|_| pots.next().is_some()).count(), 10);
+        assert_eq!(
+            (0..40).filter(|_| pots.next(&mut rng).is_some()).count(),
+            10
+        );
     }
 
     #[test]
@@ -230,5 +250,25 @@ mod tests {
         assert_eq!(pots.draw(&list, 15), Weapon::Dagger);
         assert_eq!(pots.draw(&list, 15), Weapon::Axe);
         assert_eq!(pots.draw(&list, 3), Weapon::Dagger);
+    }
+
+    /// Of the prizes after a long count, how many are points.
+    fn fortunes(fixed: bool) -> (usize, usize) {
+        let mut pots = Pots::new();
+        let mut all = Vec::new();
+        for seed in 1..200 {
+            (pots.life, pots.carrier, pots.busy, pots.fixed) = (1, 1, false, fixed);
+            all.extend(pots.next(&mut Rng::new(seed * 7919)));
+        }
+        let count = |prize| all.iter().filter(|p| **p == prize).count();
+        (count(Prize::Fortune), count(Prize::Life))
+    }
+
+    #[test]
+    fn the_original_forgets_a_prize() {
+        assert_eq!(fortunes(false), (0, 199));
+        let (points, lives) = fortunes(true);
+        assert_eq!(points + lives, 199);
+        assert!(points > lives && lives > 30, "{points} and {lives}");
     }
 }

@@ -362,6 +362,13 @@ async function testPhone(browser, url, errors) {
     // Another key to jump. The one that it takes from another action is exchanged.
     await press('KeyP');
     assert(await menuShown(), 'P opens it too');
+    await page.click('[data-page="mods-page"]');
+    assert.strictEqual(await page.inputValue('#fixes'), '', 'the faults of the original are kept');
+    await press('ArrowRight');
+    assert.strictEqual(await page.inputValue('#fixes'), 'on');
+    assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('gng-settings')).fixes), 'on');
+    await shot('menu-mods');
+    await press('Escape');
     await page.click('[data-page="controls-page"]');
     await page.click('[data-key="jump 0"]');
     await press('KeyX');

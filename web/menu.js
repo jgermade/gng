@@ -14,8 +14,8 @@ const KEY_NAMES = {
   ControlLeft: t('Left Ctrl'), ControlRight: t('Right Ctrl'), ShiftLeft: t('Left Shift'), ShiftRight: t('Right Shift'), Space: t('Space'),
 };
 const keyName = (code) => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-/** Options of the picture, with the names that they have in the settings. */
-const PICTURE = ['shape', 'wide', 'edges', 'pixels'];
+/** Options of the picture and of the rules, with the names that they have in the settings. */
+const OPTIONS = ['shape', 'wide', 'edges', 'pixels', 'fixes'];
 const WAYS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 /** Buttons of the standard gamepad. */
 const PAD = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, remove: 3, start: 9 };
@@ -51,7 +51,7 @@ export function createMenu(game) {
   function apply() {
     game.applyPicture();
     game.setVolume(settings.volume);
-    for (const name of [...PICTURE, 'volume']) $(name).value = settings[name];
+    for (const name of [...OPTIONS, 'volume']) $(name).value = settings[name];
     $('fullscreen').value = document.fullscreenElement ? 'on' : '';
     showValues();
   }
@@ -345,7 +345,7 @@ export function createMenu(game) {
   menu.addEventListener('focusin', () => { message = ''; showNote(); });
   addEventListener('pointerdown', (event) => use(event.pointerType === 'touch' ? 'hand' : 'keys'), true);
 
-  for (const name of PICTURE) $(name).addEventListener('change', () => { keep(name, $(name).value); apply(); });
+  for (const name of OPTIONS) $(name).addEventListener('change', () => { keep(name, $(name).value); apply(); });
   $('volume').addEventListener('change', () => { keep('volume', Number($('volume').value)); apply(); });
   $('fullscreen-row').hidden = !document.fullscreenEnabled;
   $('fullscreen').addEventListener('change', () => {

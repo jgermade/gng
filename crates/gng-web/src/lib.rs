@@ -311,6 +311,16 @@ pub extern "C" fn set_edges(edges: u32) {
     });
 }
 
+/// Corrects the faults of the original (1), or leaves them (0).
+#[no_mangle]
+pub extern "C" fn set_fixes(on: u32) {
+    with(|s| {
+        if let Some(game) = &mut s.game {
+            game.set_fixes(on != 0);
+        }
+    });
+}
+
 /// Advances one frame with the given buttons (see `gng_core::Input`).
 /// Returns how many sounds to play, found at [`sounds_ptr`].
 #[no_mangle]

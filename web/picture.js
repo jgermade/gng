@@ -25,6 +25,7 @@ export function createPicture(canvas) {
     root.style.setProperty('--pixels', settings.pixels);
     if (!game) return;
     game.setEdges({ on: 1, bright: 2 }[settings.edges] ?? 0);
+    game.setFixes(settings.fixes === 'on');
     if (image?.width !== width) {
       image = new ImageData(width, HEIGHT);
       canvas.width = width;

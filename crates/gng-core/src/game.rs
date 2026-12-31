@@ -270,6 +270,8 @@ pub struct Game {
     events: Vec<Event>,
     /// The current life, to save it.
     tape: Option<Tape>,
+    /// Without the faults of the original, if the player wants.
+    fixes: bool,
     /// The stage was just put in place.
     renewed: bool,
 }
@@ -357,6 +359,7 @@ impl Game {
             count: Count::default(),
             events: Vec::new(),
             tape: None,
+            fixes: false,
             renewed: false,
         };
         game.reset_stage();
@@ -461,6 +464,22 @@ impl Game {
         }
         self.view = view;
         self.view.place(self.camera.0, self.scroll_end());
+    }
+
+    /// Corrects the faults of the original, or leaves them.
+    pub fn set_fixes(&mut self, on: bool) {
+        if on == self.fixes {
+            return;
+        }
+        if let Some(tape) = &mut self.tape {
+            tape.fix(on);
+        }
+        self.fixes = on;
+    }
+
+    /// Whether they are corrected now. What plays by itself is always as in the original.
+    fn is_fixed(&self) -> bool {
+        self.fixes && !matches!(self.phase, Phase::Demo | Phase::Parade)
     }
 
     /// Width of the whole picture.
@@ -737,6 +756,7 @@ impl Game {
             armor: self.player.armor as u8,
             previous: self.previous.0,
             acted: self.acted.0,
+            fixed: self.fixes.into(),
             width: self.width(),
             walked: self.walked,
             score: self.score,
@@ -775,6 +795,7 @@ impl Game {
         }
         self.quit();
         self.set_width(start.width);
+        self.set_fixes(start.fixed != 0);
         self.checkpoint = checkpoint;
         self.player.weapon = weapon;
         self.select_level(level);
@@ -805,6 +826,7 @@ impl Game {
         for step in moves {
             match step {
                 Move::Width(width) => self.set_width(width),
+                Move::Fix(on) => self.set_fixes(on),
                 Move::Hold(buttons, frames) => {
                     for _ in 0..frames {
                         self.step(Input(buttons));
@@ -1662,6 +1684,7 @@ impl Game {
         self.spawn_timer = self.spawn_timer.saturating_sub(1);
         self.fire_timer = self.fire_timer.saturating_sub(1);
         self.pots.busy = self.actors.iter().any(|(a, _)| a.pot.is_some());
+        self.pots.fixed = self.is_fixed();
         self.pots.many = self.level_index == stage3::LEVEL && self.checkpoint == 0;
         if self.is_exploration() || !self.player.alive() {
             return;
@@ -1829,7 +1852,7 @@ impl Game {
             let from_left = town && self.rng.below(2) == 0;
             let from = if from_left { left + 2 } else { right - 2 };
             let mut bat = Actor::bat(from, cy, height, from_left);
-            bat.pot = self.pots.next();
+            bat.pot = self.pots.next(&mut self.rng);
             born.push(bat);
         }
         if self.fire_timer == 0 && stage2::SPILLS.contains(&x) {
@@ -1862,7 +1885,7 @@ impl Game {
         let nest = stage3::NESTS[place].clamp(left + 16, right - 16);
         let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
         let mut gremlin = Actor::gremlin_at(false, nest, cy, height);
-        gremlin.pot = self.pots.next();
+        gremlin.pot = self.pots.next(&mut self.rng);
         self.actors.push((gremlin, None));
     }
 
@@ -1892,11 +1915,16 @@ impl Game {
         self.insects += 1;
         let from_left = turn == 3 || turn == 1 && self.rng.below(16) >= 7;
         let place = self.rng.below(16) as usize;
-        let pot = if caves { None } else { self.pots.next() };
-        // After the second stage the original reads the wrong table: four of these heights are
-        // so far up that nobody sees the insect, and the others are all the same.
+        let pot = if caves {
+            None
+        } else {
+            self.pots.next(&mut self.rng)
+        };
+        // After the second stage the original reads the wrong place: four of these heights are
+        // so far up that nobody sees the insect, and the others are all the same. The right ones
+        // are there too, and are those of the second stage.
         let height = match HEIGHTS[place] {
-            height if caves => height,
+            height if caves || self.is_fixed() => height,
             -40 => return,
             _ => 2,
         };
@@ -1967,7 +1995,7 @@ impl Game {
             let from = cx + stage5::IMPS_COME[self.rng.below(4) as usize];
             let height = crate::actors::HOVER_HEIGHTS[self.rng.below(2) as usize];
             let mut imp = Actor::gremlin_at(true, from, cy, height);
-            imp.pot = self.pots.next();
+            imp.pot = self.pots.next(&mut self.rng);
             imp
         } else {
             self.spawn_timer = stage5::DRAGON_PERIOD;
@@ -2479,14 +2507,20 @@ impl Game {
                     | Kind::Hole
             )
         };
+        let fixed = self.is_fixed();
+        let behind = |a: &Actor| fixed && a.passes_behind();
+        for (a, _) in self.actors.iter().filter(|(a, _)| behind(a)) {
+            a.extra_sprites(&mut out, fixed);
+            out.extend(a.sprite());
+        }
         out.extend(
             self.actors
                 .iter()
                 .filter(|(a, _)| scenery(a.kind))
                 .filter_map(|(a, _)| a.sprite()),
         );
-        for (a, _) in &self.actors {
-            a.extra_sprites(&mut out);
+        for (a, _) in self.actors.iter().filter(|(a, _)| !behind(a)) {
+            a.extra_sprites(&mut out, fixed);
         }
         if let Some(floor) = &self.floor {
             let (left, right) = self.view();
@@ -2501,7 +2535,7 @@ impl Game {
         out.extend(
             self.actors
                 .iter()
-                .filter(|(a, _)| !scenery(a.kind))
+                .filter(|(a, _)| !scenery(a.kind) && !behind(a))
                 .filter_map(|(a, _)| a.sprite()),
         );
         out.extend(self.shots.iter().filter_map(Shot::sprite));

@@ -8,7 +8,7 @@ export const DEFAULT_KEYS = {
   up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'],
   fire: ['KeyX', 'ControlLeft'], jump: ['KeyZ', 'Space'], start: ['Enter'],
 };
-const DEFAULTS = { shape: '4 / 3', pixels: 'pixelated', wide: 'auto', edges: '', volume: 100, keys: DEFAULT_KEYS, touch: {} };
+const DEFAULTS = { shape: '4 / 3', pixels: 'pixelated', wide: 'auto', edges: '', fixes: '', volume: 100, keys: DEFAULT_KEYS, touch: {} };
 
 function read() {
   // Private windows may refuse storage, and what is stored may be of another version.

@@ -70,6 +70,11 @@ export const SPANISH = {
   'How the pixels grow to fill the window.': 'Cómo crecen los píxeles para llenar la ventana.',
   'Full screen': 'Pantalla completa',
   Volume: 'Volumen',
+  // Mods
+  Mods: 'Mods',
+  'Fix original bugs': 'Arreglar fallos del original',
+  'Corrects faults of the arcade game: a prize that never appears, insects out of the screen, pots that float, and reapers in front of the graves.':
+    'Corrige fallos de la recreativa: un premio que nunca sale, moscas fuera de la pantalla, vasijas que flotan y brujas por delante de las tumbas.',
   // Controls
   Controls: 'Controles',
   'Drag them where you want, and choose their size.': 'Arrástralos donde quieras y elige su tamaño.',

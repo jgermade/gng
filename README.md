@@ -29,7 +29,8 @@ whose size and place can be changed in the same menu, and the game fills the scr
 held sideways. iPhones only do that when the page is opened from the home screen.
 
 The menu also has two options that the original does not: a wide screen, on by default, that shows
-more of the stage at the sides, and soft edges, that round the steps of the outlines.
+more of the stage at the sides, and soft edges, that round the steps of the outlines. Its page of mods has one,
+off by default, that corrects faults of the original game.
 
 The game is saved by itself while it is played, and the last one is offered the next time the page is
 opened. The menu also has five slots to save it at will.

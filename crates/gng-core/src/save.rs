@@ -10,6 +10,8 @@ const MARK: [u8; 4] = *b"GNG\x01";
 const LONGEST: u32 = 216_000;
 /// In place of the buttons, says that the picture has another width.
 const WIDTH: u8 = 0x80;
+/// The same for the faults of the original.
+const FIX: u8 = 0x81;
 
 fn rules() -> u32 {
     RULES.parse().unwrap_or(0)
@@ -25,6 +27,8 @@ pub(crate) struct Start {
     pub armor: u8,
     pub previous: u8,
     pub acted: u8,
+    /// Without the faults of the original.
+    pub fixed: u8,
     pub width: i32,
     pub walked: i32,
     pub score: u32,
@@ -44,7 +48,7 @@ impl Start {
         let [rank, wait, began] = self.rank;
         [
             bytes(self.phase, self.level, self.checkpoint, self.weapon),
-            bytes(self.armor, self.previous, self.acted, 0),
+            bytes(self.armor, self.previous, self.acted, self.fixed),
             self.width as u32,
             self.walked as u32,
             self.score,
@@ -62,7 +66,7 @@ impl Start {
 
     fn from_words(words: [u32; 14]) -> Self {
         let [phase, level, checkpoint, weapon] = words[0].to_le_bytes();
-        let [armor, previous, acted, _] = words[1].to_le_bytes();
+        let [armor, previous, acted, fixed] = words[1].to_le_bytes();
         Self {
             phase,
             level,
@@ -71,6 +75,7 @@ impl Start {
             armor,
             previous,
             acted,
+            fixed,
             width: words[2] as i32,
             walked: words[3] as i32,
             score: words[4],
@@ -90,6 +95,7 @@ pub(crate) enum Move {
     /// Buttons, and for how many frames.
     Hold(u8, u32),
     Width(i32),
+    Fix(bool),
 }
 
 /// A life, from its beginning.
@@ -116,6 +122,10 @@ impl Tape {
         self.moves.push(Move::Width(width));
     }
 
+    pub fn fix(&mut self, on: bool) {
+        self.moves.push(Move::Fix(on));
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = MARK.to_vec();
         out.extend(rules().to_le_bytes());
@@ -124,6 +134,7 @@ impl Tape {
             let (first, mut rest) = match *step {
                 Move::Hold(buttons, frames) => (buttons, frames),
                 Move::Width(width) => (WIDTH, width as u32),
+                Move::Fix(on) => (FIX, on.into()),
             };
             out.push(first);
             while rest >= 0x80 {
@@ -169,12 +180,14 @@ fn read_moves(bytes: &[u8]) -> Option<Vec<Move>> {
                 break;
             }
         }
-        if first == WIDTH {
-            moves.push(Move::Width(value as i32));
-        } else {
-            frames += value;
-            moves.push(Move::Hold(first, value));
-        }
+        moves.push(match first {
+            WIDTH => Move::Width(value as i32),
+            FIX => Move::Fix(value != 0),
+            _ => {
+                frames += value;
+                Move::Hold(first, value)
+            }
+        });
         if frames > LONGEST {
             return None;
         }
@@ -201,6 +214,7 @@ mod tests {
             armor: 2,
             previous: 64,
             acted: 1,
+            fixed: 1,
             width: 512,
             walked: -7,
             score: 12_300,
@@ -214,6 +228,7 @@ mod tests {
         });
         (0..300).for_each(|_| tape.hold(1));
         tape.widen(640);
+        tape.fix(false);
         (0..3).for_each(|_| tape.hold(17));
         tape
     }
@@ -221,7 +236,7 @@ mod tests {
     #[test]
     fn a_saved_game_comes_back_and_is_short() {
         let bytes = tape().to_bytes();
-        assert_eq!(bytes.len(), 4 + 4 + 56 + 3 + 3 + 2 + 4);
+        assert_eq!(bytes.len(), 4 + 4 + 56 + 3 + 3 + 2 + 2 + 4);
         assert_eq!(Tape::from_bytes(&bytes), Some(tape()));
     }
 

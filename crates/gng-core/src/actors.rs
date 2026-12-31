@@ -1033,7 +1033,7 @@ impl Actor {
                     w.events.push(Event::ReaperRise);
                 }
                 if self.time == 1 {
-                    self.pot = w.pots.next();
+                    self.pot = w.pots.next(w.rng);
                 }
                 self.right = dx > 0;
                 match at_time(rise(stone), self.time) {
@@ -1081,7 +1081,7 @@ impl Actor {
             return;
         }
         if time == 1 {
-            self.pot = w.pots.next();
+            self.pot = w.pots.next(w.rng);
             // Half of them peek only once.
             self.part = w.rng.below(2) as usize;
         }
@@ -1544,6 +1544,27 @@ impl Actor {
         }
     }
 
+    /// How far down the pot of a reaper that goes back into the ground should be, or nothing if it
+    /// should not be seen. In the original it stays in the air until the end.
+    fn sunk_pot(&self) -> Option<i32> {
+        if !matches!(self.kind, Kind::Reaper { .. }) || self.stage != 3 {
+            return Some(0);
+        }
+        match at_time(&REAPER_SINK, self.time) {
+            Some(0..REAPER_IN) => Some(0),
+            // Down to the ground, and then it fades out with the hood.
+            Some(REAPER_IN) => Some(5),
+            Some(4) => self.time.is_multiple_of(2).then_some(5),
+            _ => None,
+        }
+    }
+
+    /// Whether it should be seen behind the graves, which it goes through.
+    pub(crate) fn passes_behind(&self) -> bool {
+        // Those that break a tomb are in front of it.
+        matches!(self.kind, Kind::Reaper { stone } if !stone || self.stage != 0)
+    }
+
     /// What the prize of this one gave, written.
     pub(crate) fn sum_of_prize(&self, x: i32, y: i32) -> Actor {
         let mut sum = self.with_same_pot(Kind::Sum, x, y);
@@ -1559,8 +1580,10 @@ impl Actor {
     }
 
     /// Pictures besides the main one.
-    pub fn extra_sprites(&self, out: &mut Vec<Sprite>) {
-        if let Some((x, y)) = self.pot_position() {
+    pub fn extra_sprites(&self, out: &mut Vec<Sprite>, fixed: bool) {
+        let sunk = if fixed { self.sunk_pot() } else { Some(0) };
+        if let (Some((x, y)), Some(sunk)) = (self.pot_position(), sunk) {
+            let y = y - sunk;
             out.push(Sprite {
                 x,
                 y,

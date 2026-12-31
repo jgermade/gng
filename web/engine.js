@@ -61,9 +61,10 @@ export async function loadEngine(url) {
     nobodyPlays() { return wasm.nobody_plays() === 1; },
     /** Asks for another width of the picture, and returns the one that it takes. */
     setWidth(width) { return wasm.set_width(width); },
-    /** Whether the outlines lose their steps. */
     /** Hard (0), soft (1) or soft and bright (2). */
     setEdges(edges) { wasm.set_edges(edges); },
+    /** Whether the faults of the original are corrected. */
+    setFixes(on) { wasm.set_fixes(on ? 1 : 0); },
     /** Draws the current frame into an ImageData of that width. */
     draw(image) {
       image.data.set(bytes(wasm.draw(), image.width * HEIGHT * 4));

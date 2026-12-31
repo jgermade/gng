@@ -71,7 +71,9 @@ gantt
     Releases by the owner          :done, m12, 2026-12-25, 1d
     section Launcher
     Engine for launchers           :done, m15, 2026-12-30, 1d
-    Release, card in play.germade  :m16, after m15, 1d
+    Release, card in play.germade  :done, m16, 2026-12-30, 1d
+    section Mods
+    Faults of the original         :done, m17, 2026-12-31, 1d
 ```
 
 ## Risks

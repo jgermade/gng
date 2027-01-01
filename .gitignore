@@ -1,6 +1,7 @@
 /target
 /dist
 /dist-engine
+/packages
 .tmp/
 # Never commit game data: the player supplies the ROM set.
 *.zip

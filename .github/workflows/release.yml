@@ -1,5 +1,8 @@
 # Run by hand: builds main, creates a release with the build and publishes it in GitHub Pages.
 # Versions are the tags (vMAJOR.MINOR.PATCH). The first one counts from 0.0.0.
+#
+# At times GitHub has no macOS machine free and gives up after 15 minutes. The release then goes on without that
+# package and says so in its summary. All the others are required, and they only exist if the tests passed.
 name: Release
 
 on:
@@ -46,6 +49,7 @@ jobs:
 
   release:
     needs: [version, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,6 +64,20 @@ jobs:
         with:
           name: gng-engine
           path: engine/gng
+      - uses: actions/download-artifact@v8
+        with:
+          name: gng-linux-x86_64
+          path: packages
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: gng-macos-arm64
+          path: packages
+      - name: Say if the macOS package is missing
+        run: |
+          [ -s packages/gng-macos-arm64.tar.gz ] && exit
+          echo "::warning::Released without the macOS package"
+          echo "Without the macOS package: its build did not finish." >> "$GITHUB_STEP_SUMMARY"
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,10 +88,11 @@ jobs:
           sed -i "s/0\.0\.0-dev/${TAG#v}/" engine/gng/gng.sdk.js
           grep -q "version = '${TAG#v}'" engine/gng/gng.sdk.js
           tar -czf gng.tar.gz -C engine gng
-          gh release create "$TAG" "gng-web-$TAG.zip" gng.tar.gz --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          gh release create "$TAG" "gng-web-$TAG.zip" gng.tar.gz packages/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes
 
   pages:
     needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write

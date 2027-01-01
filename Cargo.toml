@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gng-audio", "crates/gng-rom", "crates/gng-core", "crates/gng-render", "crates/gng-web"]
+members = ["crates/gng-audio", "crates/gng-rom", "crates/gng-core", "crates/gng-render", "crates/gng-web", "crates/gng-desktop"]
 
 [workspace.package]
 version = "0.1.0"

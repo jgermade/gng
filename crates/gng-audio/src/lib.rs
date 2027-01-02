@@ -1,6 +1,7 @@
 //! Sound of the original game: a player for the sequences in the sound ROM and a synthesizer
 //! for the instruments. No original code is executed.
 
+pub mod cues;
 mod opm;
 mod sequencer;
 
@@ -34,6 +35,15 @@ impl Player {
             position: 0.0,
             last: [0.0; 2],
             current: [0.0; 2],
+        }
+    }
+
+    /// Plays one of the sounds of [`cues`]: a song, an effect or silence.
+    pub fn play(&mut self, sound: u8) {
+        match sound {
+            cues::SILENCE => self.stop_song(),
+            song @ ..cues::FIRST_EFFECT => self.play_song(song),
+            effect => self.play_effect(effect - cues::FIRST_EFFECT),
         }
     }
 

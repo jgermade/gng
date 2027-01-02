@@ -1,0 +1,21 @@
+[package]
+name = "gng-desktop"
+description = "The game for Linux and macOS, with SDL3"
+version.workspace = true
+edition = "2024"
+publish.workspace = true
+
+[[bin]]
+name = "gng"
+path = "src/main.rs"
+
+[dependencies]
+gng-audio.workspace = true
+gng-core.workspace = true
+gng-render.workspace = true
+gng-rom.workspace = true
+fontdue = "0.9.5"
+sdl3 = { version = "0.23.0", features = ["build-from-source-static"] }
+
+[lints]
+workspace = true

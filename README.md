@@ -35,6 +35,17 @@ off by default, that corrects faults of the original game.
 The game is saved by itself while it is played, and the last one is offered the next time the page is
 opened. The menu also has five slots to save it at will.
 
+## On the desktop
+
+Releases also have the game as a program for Linux (`gng-linux-x86_64.tar.gz`) and for Macs with Apple silicon
+(`gng-macos-arm64.tar.gz`), with the same menu options, in English and Spanish, and saved games of its own. Choose the ZIP of
+the ROM set in its menu, drop it on the window, or give it as an argument. To build it, with CMake and, on Debian and Ubuntu, after
+`tools/install-sdl.sh`:
+
+```bash
+cargo run --release -p gng-desktop -- /path/to/ghouls.zip
+```
+
 ## Inside of a launcher
 
 Each release also has `gng.tar.gz`: the same game as an engine with the contract of
